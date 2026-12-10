@@ -2,6 +2,14 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- The weekly recap is also posted in Discord, in a new `#weekly-recap` channel.
+- The weekly recap can be customized: copy `recap.example.js` to `recap.local.js` to choose its sections and add your own. The lowest scorer's line now reads "📉 Fewest points" by default.
+- The Yahoo weekly recap includes the league standings.
+- The Yahoo weekly recap shows the playoff picture until the playoffs start: clinched spots and byes, eliminated teams, and who gets in with a win next week.
+- `npm run yahoo-to-sleeper` lists the roster moves that would make a Sleeper league match a Yahoo league.
+
 ## 2.1.0 (2026-11-09)
 
 - A league-wide `#all-player-news` channel gets every player news item and injury change, tagged with the team that rosters the player. Team `#player-news` channels still get their own players' news. `#welcome` links the new channel.

@@ -79,6 +79,19 @@ export function playerUpdateText(name, item) {
 
 // GroupMe has no markdown and caps posts at 1000 characters; cut by code point so an emoji isn't split in half.
 export const groupmeText = (text) => [...text.replaceAll('**', '')].slice(0, 1000).join('');
+// Joins pieces with `sep` into as few posts as fit under the cap.
+const pack = (pieces, sep) => pieces.reduce((parts, p) => {
+  const joined = `${parts.at(-1)}${sep}${p}`;
+  if (parts.length && [...joined].length <= 1000) parts[parts.length - 1] = joined;
+  else parts.push(p);
+  return parts;
+}, []);
+// A text over the cap goes out as several posts, split at blank lines so no block is cut in half. A block that
+// alone is over the cap is split at line breaks, and a line over the cap by code point.
+export function groupmeParts(text) {
+  const fit = (block) => ([...block].length <= 1000 ? [block] : pack(block.split('\n').flatMap((l) => l.match(/[^]{1,1000}/gu) ?? ['']), '\n'));
+  return pack(text.split('\n\n').flatMap(fit), '\n\n').map(groupmeText);
+}
 
 // The Sleeper week to recap: the one before the current fantasy week, during the season. Uses `leg`, the fantasy
 // week, which keeps counting through the NFL postseason; `week` can start over then, which would repeat an old recap.
@@ -104,23 +117,74 @@ export function sleeperWeek(week, matchups, names, players, rosters = []) {
   return { week, games, starters, standings };
 }
 
-export function weeklyRecap({ week, games, starters, standings = [] }) {
-  if (!starters.some((s) => s.points > 0)) return null; // empty rosters or no games yet
-  const pts = (n) => n.toFixed(2);
-  const lines = [`🏈 Week ${week} recap`, '', '🔥 Top scorers:'];
-  starters.toSorted((a, b) => b.points - a.points).slice(0, 3)
-    .forEach((s, i) => lines.push(`${i + 1}. ${s.name}: ${pts(s.points)} for ${s.team}`));
-  const teams = games.flat().toSorted((a, b) => b.points - a.points);
-  if (teams.length) {
-    lines.push('', `📈 Most points: ${teams[0].name} (${pts(teams[0].points)})`, `😂😂 BUM OF THE WEEK: ${teams.at(-1).name} (${pts(teams.at(-1).points)}) 😂😂`);
-  }
-  const played = games.filter((g) => g.length === 2).map((g) => g.toSorted((a, b) => b.points - a.points));
-  if (played.length) {
+const pts = (n) => n.toFixed(2);
+const byPoints = (games) => games.flat().toSorted((a, b) => b.points - a.points);
+
+// The parts a recap can have, each a function of the week that returns its lines.
+export const recapSections = {
+  top: ({ starters }) => ['🔥 Top scorers:', ...starters.toSorted((a, b) => b.points - a.points).slice(0, 3)
+    .map((s, i) => `${i + 1}. ${s.name}: ${pts(s.points)} for ${s.team}`)],
+  high: ({ games }) => byPoints(games).slice(0, 1).map((t) => `📈 Most points: ${t.name} (${pts(t.points)})`),
+  low: ({ games }) => byPoints(games).slice(-1).map((t) => `📉 Fewest points: ${t.name} (${pts(t.points)})`),
+  blowout: ({ games }) => {
+    const played = games.filter((g) => g.length === 2).map((g) => g.toSorted((a, b) => b.points - a.points));
+    if (!played.length) return [];
     const [w, l] = played.toSorted((a, b) => (b[0].points - b[1].points) - (a[0].points - a[1].points))[0];
-    lines.push('', `💥 Biggest blowout: ${w.name} beat ${l.name} by ${pts(w.points - l.points)} (${pts(w.points)} to ${pts(l.points)})`);
+    return [`💥 Biggest blowout: ${w.name} beat ${l.name} by ${pts(w.points - l.points)} (${pts(w.points)} to ${pts(l.points)})`];
+  },
+  standings: ({ standings = [] }) => (standings.length ? ['🏆 Standings:', ...recordTable(standings)] : []),
+  playoffs: ({ week, standings = [], playoffs }) => {
+    if (!playoffs?.teams || !playoffs.remaining.length) return [];
+    const byes = 2 ** Math.ceil(Math.log2(playoffs.teams)) - playoffs.teams;
+    const [seed1, bye, spot] = [1, byes, playoffs.teams].map((n) => race(standings, playoffs.remaining, n));
+    if (!spot) return [];
+    const said = new Set(); // a team is named once per half, under the best thing it has or can win
+    const line = (label, r, flag) => {
+      const names = standings.filter((t) => r?.get(t.key)[flag] && !said.has(t.key)).map((t) => (said.add(t.key), t.name));
+      return names.length ? [`${label}: ${names.join(', ')}`] : [];
+    };
+    const done = [...line('✅ Clinched a bye', bye, 'clinched'), ...line('✅ Clinched a playoff spot', spot, 'clinched'), ...line('❌ Eliminated', spot, 'out')];
+    const open = (r) => new Map([...r].map(([k, v]) => [k, { ...v, alive: !v.clinched && !v.out }]));
+    said.clear();
+    for (const t of standings) if (spot.get(t.key).out) said.add(t.key);
+    const next = [...line(`• Win and take the 1 seed${byes ? ' and a bye' : ''}`, seed1, 'winIn'), ...line('• Win and get a bye', bye, 'winIn'), ...line('• Win and in', spot, 'winIn'),
+      // With one week left, a team that winning doesn't put in needs other results; with more, it may still win its way in.
+      ...line('• Still in the hunt for a bye', bye && open(bye), 'alive'), ...line(playoffs.remaining.length > 1 ? '• Still alive' : '• Needs help to get in', open(spot), 'alive')];
+    return ['🎟️ Playoff picture:', ...done, ...(next.length ? ['', `Week ${week + 1}:`, ...next] : [])];
+  },
+};
+
+// Where each team stands for a top-`spots` finish, from every win/loss/tie outcome of the games left. A tie counts
+// half a win, as in Yahoo's win-percentage ranking. `remaining` is the weeks left, each a list of [teamKey, teamKey].
+// Teams level on record go to a tiebreaker nobody can know yet, so a team has clinched only if it finishes inside
+// while losing every tiebreak, and is out only if it misses while winning them all. winIn: winning its next game is enough.
+export function race(standings, remaining, spots) {
+  const games = remaining.flat();
+  if (!spots || games.length > 10) return null; // shortcut: 3^games outcomes, fine for the last two weeks of a 10-team league; sample instead if a league needs more
+  const res = new Map(standings.map((t) => [t.key, { clinched: true, out: true, winIn: remaining[0].flat().includes(t.key) }]));
+  for (let n = 0; n < 3 ** games.length; n++) {
+    const wins = new Map(standings.map((t) => [t.key, t.wins + t.ties / 2]));
+    const results = games.map((g, i) => Math.floor(n / 3 ** i) % 3); // 0 or 1: that side wins, 2: a tie
+    const winners = games.map((g, i) => g[results[i]]); // undefined for a tie
+    games.forEach((g, i) => { for (const k of results[i] === 2 ? g : [winners[i]]) wins.set(k, wins.get(k) + (results[i] === 2 ? 0.5 : 1)); });
+    for (const [k, r] of res) {
+      const others = [...wins].filter(([o]) => o !== k).map(([, w]) => w);
+      const safe = others.filter((w) => w >= wins.get(k)).length < spots;
+      if (!safe) r.clinched = false;
+      if (others.filter((w) => w > wins.get(k)).length < spots) r.out = false;
+      if (!safe && winners.slice(0, remaining[0].length).includes(k)) r.winIn = false;
+    }
   }
-  if (standings.length) {
-    lines.push('', '🏆 Standings:', ...standings.map((t, i) => `${i + 1}. ${t.name} ${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''} (${pts(t.points)})`));
-  }
-  return lines.join('\n');
+  for (const r of res.values()) if (r.clinched) r.winIn = false;
+  return res;
+}
+export const recordTable = (rows) => rows.map((t, i) => `${i + 1}. ${t.name} ${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''} (${pts(t.points)})`);
+export const RECAP_SECTIONS = ['top', ['high', 'low'], 'blowout', 'standings', 'playoffs'];
+
+// `sections` lists the recap's blocks in order. An entry is a recapSections name or any other text, printed as is;
+// an array of entries makes one block with no blank lines inside.
+export function weeklyRecap(week, sections = RECAP_SECTIONS) {
+  if (!week.starters.some((s) => s.points > 0)) return null; // empty rosters or no games yet
+  const blocks = sections.map((block) => [block].flat().flatMap((s) => recapSections[s]?.(week) ?? s ?? []).join('\n'));
+  return [`🏈 Week ${week.week} recap`, ...blocks.filter(Boolean)].join('\n\n');
 }

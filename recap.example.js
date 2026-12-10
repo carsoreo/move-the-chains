@@ -1,0 +1,20 @@
+// Your league's weekly recap. Copy this file to recap.local.js (git ignores it) and edit the copy.
+//
+// `sections` lists the recap's blocks from top to bottom. An entry is one of:
+//   - a built-in section: 'top' (top 3 scorers), 'high' (most points), 'low' (fewest points),
+//     'blowout' (biggest blowout), 'standings', 'playoffs' (playoff picture, Yahoo only)
+//   - a function of the week that returns a line, a list of lines, or nothing to skip it. It can be async.
+//   - an array of entries, to keep them in one block with no blank line between them
+//
+// A week is { week, games: [[{ name, points }, { name, points }], ...], starters: [{ name, team, points }],
+// standings: [{ name, wins, losses, ties, points }] }.
+
+// Example of a section of your own: the closest game of the week.
+const closest = ({ games }) => {
+  const [a, b] = games.filter((g) => g.length === 2).toSorted((x, y) => Math.abs(x[0].points - x[1].points) - Math.abs(y[0].points - y[1].points))[0] ?? [];
+  return a && `😬 Closest game: ${a.name} vs ${b.name}, decided by ${Math.abs(a.points - b.points).toFixed(2)}`;
+};
+
+export default {
+  sections: ['top', ['high', 'low'], 'blowout', closest, 'standings'],
+};

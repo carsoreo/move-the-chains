@@ -17,6 +17,7 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
   - `#welcome`: read-only setup steps, kept up to date by the bot.
   - `#transactions` and `#trade-block`.
   - `#all-player-news`: news and injury updates for every rostered player, tagged with their team.
+  - `#weekly-recap`: the weekly recap (the same one GroupMe gets, shown below), once a week's games are final.
 
   Each Sleeper team gets its own category, named after the team, with:
   - `#team-moves`: that team's trades, waiver claims and pickups.
@@ -47,7 +48,7 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
 3. Jahmyr Gibbs (RB, DET): 24.90 for The Downtown Champs
 
 📈 Most points: The Durham Haribon (142.36)
-😂😂 BUM OF THE WEEK: Ryan's Ravenous Team (88.12) 😂😂
+📉 Fewest points: Ryan's Ravenous Team (88.12)
 
 💥 Biggest blowout: The Durham Haribon beat Ryan's Ravenous Team by 54.24 (142.36 to 88.12)
 
@@ -59,11 +60,15 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
 
 Top scorers count starters only. Standings use Sleeper's tiebreaker: wins, then points for.
 
+To change the recap, copy `recap.example.js` to `recap.local.js` and edit it: pick which sections it has and in what order, and add lines of your own, such as a league in-joke or a rivalry table. Git ignores `recap.local.js`, so it stays on your machine; copy it to the server yourself.
+
 ### Notes
 
 - On first run the bot records existing transactions and news without posting them, so a fresh start doesn't flood the channels.
 - Sleeper caches its API for up to ten minutes, so new moves can take that long to appear.
 - `npm run recap -- [week] [leagueId]` prints a recap without posting it. It defaults to the last finished week.
+- A recap longer than GroupMe's 1000 characters goes out as two or more posts, split between sections.
+- `npm run yahoo-to-sleeper` lists what a commissioner has to change in Sleeper (drops, adds, moves, starters) to match the Yahoo league's rosters. It only prints; it changes nothing in either league.
 
 ## Setup
 
@@ -166,6 +171,8 @@ The weekly recap can read a Yahoo league instead of Sleeper. Yahoo only serves f
    - `YAHOO_CLIENT_ID` and `YAHOO_CLIENT_SECRET` from the app.
    - `YAHOO_LEAGUE_ID` to the league number from the Yahoo URL.
 3. Run `npm run yahoo-auth` and follow the prompts. It saves `YAHOO_REFRESH_TOKEN` to `.env`.
+
+The Yahoo recap includes the league standings and, until the playoffs start, the playoff picture: who has clinched a spot or a bye, who is eliminated, and who gets in with a win next week.
 
 Remove `YAHOO_LEAGUE_ID` to switch the recap back to Sleeper.
 

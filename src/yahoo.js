@@ -22,13 +22,16 @@ async function accessToken() {
   return token.value;
 }
 
-async function yget(path) {
+// Yahoo's reply as it comes. Only for the few places flatten() loses something, like a trade's list of picks.
+export async function yraw(path) {
   const res = await fetch(`https://fantasysports.yahooapis.com/fantasy/v2/${path}?format=json`, {
     headers: { Authorization: `Bearer ${await accessToken()}` },
   });
   if (!res.ok) throw new Error(`Yahoo ${path}: HTTP ${res.status}`);
-  return flatten((await res.json()).fantasy_content);
+  return (await res.json()).fantasy_content;
 }
+
+export const yget = async (path) => flatten(await yraw(path));
 
 // Yahoo's JSON wraps everything in arrays of one-key objects and {"0": …, "count": n} maps.
 // This turns those into plain objects and arrays.
@@ -65,6 +68,35 @@ export function yahooStarters(roster, teamName) {
     }));
 }
 
+export function yahooStandings(standings) {
+  return list(standings.teams)
+    .map(({ team }) => ({ team, s: team.team_standings ?? {} }))
+    .toSorted((a, b) => Number(a.s.rank) - Number(b.s.rank))
+    .map(({ team, s }) => ({
+      key: team.team_key,
+      name: team.name,
+      wins: Number(s.outcome_totals?.wins ?? 0),
+      losses: Number(s.outcome_totals?.losses ?? 0),
+      ties: Number(s.outcome_totals?.ties ?? 0),
+      points: Number(s.points_for ?? 0),
+    }));
+}
+
+// Draft picks that now belong to another team: [{ round, original, owner }] (team keys), from the raw reply of
+// `league/{key}/transactions;type=trade`. Yahoo only knows next year's draft.
+export function yahooPicks(content) {
+  const txs = content.league?.[1]?.transactions ?? {};
+  const owner = new Map();
+  const trades = Object.keys(txs).filter((k) => /^\d+$/.test(k)).map((k) => txs[k].transaction?.[0] ?? {});
+  for (const t of trades.toSorted((a, b) => a.timestamp - b.timestamp)) {
+    for (const p of t.picks ?? []) {
+      const { round, original_team_key: original, destination_team_key: to } = flatten(p.pick);
+      owner.set(`${original} ${round}`, { round: Number(round), original, owner: to });
+    }
+  }
+  return [...owner.values()].filter((p) => p.owner !== p.original).toSorted((a, b) => a.round - b.round);
+}
+
 // The week to recap: the last finished one. Once the season is over, current_week stops at the final week, so
 // the final week itself counts as finished.
 export function recapWeek(league) {
@@ -85,5 +117,15 @@ export async function getYahooWeek(leagueId) {
     const { team } = await yget(`team/${t.key}/roster;week=${week}/players/stats;type=week;week=${week}`);
     starters.push(...yahooStarters(team.roster, t.name));
   }
-  return { id: `yahoo-${league.season}-${week}`, week, games, starters };
+  // Yahoo only has the standings as they are now, which is the recap week's as long as the recap runs before the next games.
+  const standings = yahooStandings((await yget(`league/${key}/standings`)).league.standings);
+  // The playoff picture needs how many teams get in and the regular-season games still to play.
+  const { settings } = (await yget(`league/${key}/settings`)).league;
+  const remaining = [];
+  for (let w = week + 1; w < (Number(settings?.playoff_start_week) || 0); w++) {
+    const { scoreboard } = (await yget(`league/${key}/scoreboard;week=${w}`)).league;
+    remaining.push(yahooGames(scoreboard).filter((g) => g.length === 2).map((g) => g.map((t) => t.key)));
+  }
+  const playoffs = { teams: Number(settings?.num_playoff_teams) || 0, remaining };
+  return { id: `yahoo-${league.season}-${week}`, leagueKey: key, week, games, starters, standings, playoffs };
 }

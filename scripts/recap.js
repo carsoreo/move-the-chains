@@ -1,7 +1,8 @@
 // Prints a week's recap (top 3 scorers, biggest blowout) from a Sleeper league without posting it anywhere.
 // Usage: npm run recap -- [week] [leagueId]   (defaults: last finished week, LEAGUE_ID from .env)
 import { get, getPlayers } from '../src/sleeper.js';
-import { teamName, sleeperWeek, weeklyRecap } from '../src/format.js';
+import { teamName, sleeperWeek } from '../src/format.js';
+import { recap } from '../src/recap.js';
 
 const [weekArg, leagueArg] = process.argv.slice(2);
 const leagueId = leagueArg ?? process.env.LEAGUE_ID;
@@ -14,4 +15,4 @@ const [league, users, rosters, matchups] = await Promise.all([
 const usersById = Object.fromEntries(users.map((u) => [u.user_id, u]));
 const names = Object.fromEntries(rosters.map((r) => [r.roster_id, teamName(r, usersById)]));
 console.log(`${league.name}, week ${week}\n`);
-console.log(weeklyRecap(sleeperWeek(week, matchups, names, await getPlayers(), rosters)) ?? 'No scores for this week yet.');
+console.log(await recap(sleeperWeek(week, matchups, names, await getPlayers(), rosters)) ?? 'No scores for this week yet.');

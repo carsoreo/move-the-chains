@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText } from '../src/format.js';
+import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race } from '../src/format.js';
 import { flatten, yahooGames, yahooStarters } from '../src/yahoo.js';
 
 const players = {
@@ -47,7 +47,7 @@ test('weekly recap shows the top 3 scorers and the biggest blowout', () => {
     '1. Bijan Robinson (RB, ATL): 31.20 for Alpha',
     '2. Chicago Bears (DEF, CHI): 25.00 for Charlie',
     '3. Puka Nacua (WR, LAR): 12.00 for Bravo',
-    '', '📈 Most points: Alpha (120.50)', '😂😂 BUM OF THE WEEK: Bravo (80.25) 😂😂',
+    '', '📈 Most points: Alpha (120.50)', '📉 Fewest points: Bravo (80.25)',
     '', '💥 Biggest blowout: Alpha beat Bravo by 40.25 (120.50 to 80.25)',
     '', '🏆 Standings:', '1. Charlie 5-1 (720.00)', '2. Alpha 5-1 (700.50)', '3. Bravo 3-3 (610.00)', '4. Delta 0-6 (500.00)',
   ].join('\n'));
@@ -125,6 +125,12 @@ test('recap standings show ties, and a team with no opponent is not a blowout', 
   assert.match(text, /1\. Alpha 1-1-1 \(300\.00\)/);
 });
 
+test('a recap can pick its sections, group them and add its own text', () => {
+  const week = { week: 3, games: [[{ name: 'Bravo', points: 90 }, { name: 'Charlie', points: 80 }]], starters: [{ name: 'X', team: 'Bravo', points: 20 }] };
+  assert.equal(weeklyRecap(week, [['low', 'BUM: Charlie'], null, 'standings', 'high']),
+    '🏈 Week 3 recap\n\n📉 Fewest points: Charlie (80.00)\nBUM: Charlie\n\n📈 Most points: Bravo (90.00)');
+});
+
 test('the Sleeper recap covers last week, only in season, and follows the fantasy week through the playoffs', () => {
   assert.equal(sleeperRecapWeek({ season_type: 'regular', week: 9, leg: 9 }), 8);
   assert.equal(sleeperRecapWeek({ season_type: 'regular', week: 1, leg: 1 }), null);
@@ -135,7 +141,44 @@ test('the Sleeper recap covers last week, only in season, and follows the fantas
 
 test('GroupMe text drops markdown and stays under 1000 characters without splitting an emoji', () => {
   assert.equal(groupmeText('🚨 **Trade** done'), '🚨 Trade done');
+  assert.deepEqual(groupmeParts('short\n\ntext'), ['short\n\ntext']);
+  assert.deepEqual(groupmeParts(`${'a'.repeat(600)}\n\n${'b'.repeat(600)}\n\nc`), ['a'.repeat(600), `${'b'.repeat(600)}\n\nc`]);
   const long = groupmeText('a'.repeat(999) + '🏈🏈');
   assert.equal([...long].length, 1000);
   assert.ok(long.endsWith('🏈'));
+});
+
+test('playoff picture: clinched, eliminated and win-and-in from the games left', () => {
+  const t = (key, wins, losses) => ({ key, name: key, wins, losses, ties: 0, points: 0 });
+  const standings = [t('A', 9, 4), t('B', 9, 4), t('C', 8, 5), t('D', 7, 6), t('E', 7, 6), t('F', 3, 10)];
+  const week = { week: 13, standings, playoffs: { teams: 3, remaining: [[['A', 'B'], ['D', 'E'], ['C', 'F']]] } };
+  assert.deepEqual(recapSections.playoffs(week), [
+    '🎟️ Playoff picture:',
+    '✅ Clinched a playoff spot: A, B',
+    '❌ Eliminated: F',
+    '',
+    'Week 14:',
+    '• Win and take the 1 seed and a bye: A, B',
+    '• Win and in: C',
+    '• Needs help to get in: D, E', // level with C at 8-6 if C loses
+  ]);
+  assert.deepEqual(recapSections.playoffs({ ...week, playoffs: { teams: 3, remaining: [] } }), []);
+  // With two weeks left, winning both may be enough, so nobody is said to need help.
+  const twoWeeks = recapSections.playoffs({ ...week, playoffs: { teams: 3, remaining: [week.playoffs.remaining[0], [['A', 'C'], ['B', 'D'], ['E', 'F']]] } });
+  assert.ok(twoWeeks.some((l) => l.startsWith('• Still alive')) && !twoWeeks.some((l) => l.includes('Needs help')), twoWeeks.join('\n'));
+});
+
+test('playoff race counts ties: a team is out only if it misses in every win, loss and tie outcome', () => {
+  const t = (key, wins, losses, ties = 0) => ({ key, name: key, wins, losses, ties, points: 0 });
+  const standings = [t('C', 10, 2), t('D', 10, 2), t('A', 7, 4, 1), t('B', 7, 4, 1), t('M', 7, 5), t('G', 1, 11)];
+  const r = race(standings, [[['A', 'B'], ['M', 'G'], ['C', 'D']]], 3);
+  assert.equal(r.get('M').out, false); // M wins and A-B is a tie: A, B and M all on 8 wins
+  assert.equal(r.get('G').out, true);
+});
+
+test('GroupMe parts split an oversized block at line breaks, and an oversized line by length, losing nothing', () => {
+  const text = `${'x'.repeat(1500)}\n${'y'.repeat(10)}\n\nz`;
+  const parts = groupmeParts(text);
+  assert.deepEqual(parts, ['x'.repeat(1000), `${'x'.repeat(500)}\n${'y'.repeat(10)}\n\nz`]);
+  assert.ok(parts.every((p) => [...p].length <= 1000));
 });

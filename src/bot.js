@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import { Client, GatewayIntentBits, ChannelType, Events, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { get, getPlayers, getPlayerNews, getEspnIds } from './sleeper.js';
-import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, welcomeText, groupmeText } from './format.js';
+import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, sleeperWeek, sleeperRecapWeek, playerUpdateText, welcomeText, groupmeParts } from './format.js';
 import { getYahooWeek } from './yahoo.js';
+import { recap } from './recap.js';
 
 for (const key of ['DISCORD_TOKEN', 'GUILD_ID', 'LEAGUE_ID']) {
   if (!process.env[key]) throw new Error(`Missing ${key} in .env (see .env.example)`);
@@ -30,12 +31,14 @@ const send = (channelId, content) =>
 // Posts trade alerts and weekly recaps to GroupMe when GROUPME_BOT_ID is set.
 async function groupme(text) {
   if (!process.env.GROUPME_BOT_ID) return;
-  const res = await fetch('https://api.groupme.com/v3/bots/post', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bot_id: process.env.GROUPME_BOT_ID, text: groupmeText(text) }),
-  }).catch((err) => ({ ok: false, status: err.message }));
-  if (!res.ok) console.error(`GroupMe post failed: ${res.status}`);
+  for (const part of groupmeParts(text)) {
+    const res = await fetch('https://api.groupme.com/v3/bots/post', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bot_id: process.env.GROUPME_BOT_ID, text: part }),
+    }).catch((err) => ({ ok: false, status: err.message }));
+    if (!res.ok) console.error(`GroupMe post failed: ${res.status}`);
+  }
 }
 
 async function ensureChannels(guild) {
@@ -56,6 +59,7 @@ async function ensureChannels(guild) {
   c.transactions = await sync(c.transactions, 'transactions', { parent: c.category });
   c.tradeBlock = await sync(c.tradeBlock, 'trade-block', { parent: c.category });
   c.news = await sync(c.news, 'all-player-news', { parent: c.category, topic: 'News and injury updates for every rostered player' });
+  c.recap = await sync(c.recap, 'weekly-recap', { parent: c.category, topic: "Each week's recap, once its games are final" });
   for (const r of league.rosters) {
     const t = (c.teams[r.roster_id] ??= { moves: c.team?.[r.roster_id] }); // reuse the old single team channel
     t.category = await sync(t.category, league.names[r.roster_id].trim().slice(0, 100), category);
@@ -169,7 +173,7 @@ async function pollTransactions() {
   save();
 }
 
-// Once a week's games are final, post its top scorers and biggest blowout to GroupMe.
+// Once a week's games are final, post its recap to GroupMe and #weekly-recap.
 // Reads the Yahoo league while YAHOO_LEAGUE_ID is set, otherwise the Sleeper league.
 async function postWeeklyRecap() {
   let data;
@@ -182,8 +186,11 @@ async function postWeeklyRecap() {
     data = { id: `sleeper-${nfl.season}-${week}`, ...sleeperWeek(week, await get(`/league/${LEAGUE_ID}/matchups/${week}`), league.names, await getPlayers(), league.rosters) };
   }
   if (!data || state.recap === data.id) return;
-  const text = weeklyRecap(data);
-  if (text) await groupme(text);
+  const text = await recap(data);
+  if (text) {
+    await groupme(text);
+    for (const part of groupmeParts(text)) await send(state.channels.recap, part); // same split: well under Discord's 2000 characters
+  }
   state.recap = data.id;
   save();
 }
