@@ -2,7 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 2.2.0 (2026-12-10)
 
 - The weekly recap is also posted in Discord, in a new `#weekly-recap` channel.
 - The weekly recap can be customized: copy `recap.example.js` to `recap.local.js` to choose its sections and add your own. The lowest scorer's line now reads "📉 Fewest points" by default.
