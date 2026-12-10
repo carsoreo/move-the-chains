@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race } from '../src/format.js';
-import { flatten, yahooGames, yahooStarters } from '../src/yahoo.js';
+import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText } from '../src/format.js';
+import { flatten, yahooGames, yahooStarters, yahooBench } from '../src/yahoo.js';
 
 const players = {
   1: { full_name: 'Bijan Robinson', position: 'RB', team: 'ATL' },
@@ -67,7 +67,8 @@ test("Yahoo's nested JSON flattens into games and starters", () => {
   ]]);
   const player = (full, pos, abbr, slot, total) => ({ player: [[{ player_key: 'x' }, { name: { full } }, { editorial_team_abbr: abbr }, { display_position: pos }], { selected_position: [{ coverage_type: 'week' }, { position: slot }] }, { player_points: { coverage_type: 'week', total } }] });
   const roster = flatten({ coverage_type: 'week', week: '6', '0': { players: { '0': player("Ja'Marr Chase", 'WR', 'Cin', 'WR', '38.2'), '1': player('Drake Maye', 'QB', 'NE', 'BN', '30'), count: 2 } } });
-  assert.deepEqual(yahooStarters(roster, 'The Steins'), [{ name: "Ja'Marr Chase (WR, CIN)", team: 'The Steins', points: 38.2 }]);
+  assert.deepEqual(yahooStarters(roster, 'The Steins'), [{ id: 'x', name: "Ja'Marr Chase (WR, CIN)", team: 'The Steins', points: 38.2, slot: 'WR', pos: ['WR'] }]);
+  assert.deepEqual(yahooBench(roster, 'The Steins'), [{ id: 'x', name: 'Drake Maye (QB, NE)', team: 'The Steins', points: 30, slot: 'BN', pos: ['QB'] }]);
   assert.deepEqual(yahooStarters(flatten({ '0': { players: [] } }), 'Empty'), []);
 });
 
@@ -181,4 +182,52 @@ test('GroupMe parts split an oversized block at line breaks, and an oversized li
   const parts = groupmeParts(text);
   assert.deepEqual(parts, ['x'.repeat(1000), `${'x'.repeat(500)}\n${'y'.repeat(10)}\n\nz`]);
   assert.ok(parts.every((p) => [...p].length <= 1000));
+});
+
+test('bench mistake: the worst swap a manager could legally have made, flex slots included', () => {
+  assert.ok(fits('RB', ['RB']) && fits('FLEX', ['TE']) && fits('W/R/T', ['WR', 'RB']) && fits('SUPER_FLEX', ['QB']));
+  assert.ok(!fits('FLEX', ['QB']) && !fits('W/R', ['TE']) && !fits('K', ['DEF']) && !fits(undefined, ['RB']));
+  const p = (name, team, points, slot, pos) => ({ name, team, points, slot, pos: [pos] });
+  const starters = [p('Slow Back', 'Alpha', 4, 'RB', 'RB'), p('Flex End', 'Alpha', 2, 'FLEX', 'TE'), p('Passer', 'Alpha', 1, 'QB', 'QB'), p('Quiet Catcher', 'Bravo', 3, 'WR', 'WR')];
+  const bench = [
+    p('Spare Passer', 'Alpha', 30, 'BN', 'QB'), // 29 over Passer, but not eligible for the flex
+    p('Spare Catcher', 'Alpha', 20, 'BN', 'WR'), // only the flex takes him: 18 lost
+    p('Spare Back', 'Bravo', 40, 'BN', 'RB'), // Bravo has no slot for a back
+  ];
+  assert.deepEqual(recapSections.bench({ starters, bench }), ['🪑 Biggest bench mistake: Alpha sat Spare Passer (30.00) for Passer (1.00), 29.00 points lost']);
+  assert.deepEqual(recapSections.bench({ starters, bench: bench.slice(1) }), ['🪑 Biggest bench mistake: Alpha sat Spare Catcher (20.00) for Flex End (2.00), 18.00 points lost']);
+  // Nobody left points: every bench player scored less, or there is no bench data at all.
+  assert.deepEqual(recapSections.bench({ starters, bench: [p('Spare Back', 'Alpha', 2, 'BN', 'RB')] }), []); // level with the flex, so nothing lost
+  assert.deepEqual(recapSections.bench({ starters }), []);
+});
+
+test('best pickup: the highest-scoring starter his own team added that week', () => {
+  const starters = [{ id: '1', name: 'A', team: 'Alpha', points: 9 }, { id: '2', name: 'B', team: 'Bravo', points: 22.5 }, { id: '3', name: 'C', team: 'Bravo', points: 30 }, { id: '4', name: 'D', team: 'Alpha', points: 40 }];
+  const adds = [{ id: '1', team: 'Alpha' }, { id: '2', team: 'Bravo' }, { id: '4', team: 'Bravo' }]; // 4 was added by Bravo but started for Alpha
+  assert.deepEqual(recapSections.pickup({ starters, adds }), ['🛒 Best pickup of the week: B, 22.50 for Bravo']);
+  assert.deepEqual(recapSections.pickup({ starters, adds: [{ id: '9', team: 'Alpha' }] }), []);
+  assert.deepEqual(recapSections.pickup({ starters }), []);
+});
+
+test('a Sleeper week carries lineup slots, the bench and the pickups, and the recap shows them', () => {
+  const pool = { ...players, 4: { full_name: 'Bench Back', position: 'RB', team: 'DAL', fantasy_positions: ['RB'] }, 5: { full_name: 'Hurt Back', position: 'RB', team: 'NYG' } };
+  const matchups = [
+    { roster_id: 1, matchup_id: 1, points: 20, starters: ['2', '0', '1'], players: ['1', '2', '4', '5'], players_points: { 1: 5, 2: 15, 4: 18, 5: 50 } },
+    { roster_id: 2, matchup_id: 1, points: 10, starters: ['3'], players: ['3'], players_points: { 3: 10 } },
+  ];
+  const txs = [{ type: 'waiver', status: 'complete', adds: { 2: 1 } }, { type: 'waiver', status: 'failed', adds: { 3: 2 } }, { type: 'trade', status: 'complete', adds: { 1: 1 } }];
+  const week = sleeperWeek(7, matchups, names, pool, [{ roster_id: 1, reserve: ['5'] }], ['WR', 'QB', 'FLEX', 'BN', 'BN'], txs);
+  assert.deepEqual(week.starters.map((s) => [s.id, s.slot]), [['2', 'WR'], ['1', 'FLEX'], ['3', 'WR']]); // the empty QB slot keeps the flex in place
+  assert.deepEqual(week.bench.map((s) => s.id), ['4']); // not the player on IR
+  assert.deepEqual(week.adds, [{ id: '2', team: 'Alpha' }]);
+  assert.match(weeklyRecap(week), /\n\n🪑 Biggest bench mistake: Alpha sat Bench Back \(RB, DAL\) \(18\.00\) for Bijan Robinson \(RB, ATL\) \(5\.00\), 13\.00 points lost\n🛒 Best pickup of the week: Puka Nacua \(WR, LAR\), 15\.00 for Alpha\n\n/);
+});
+
+test('a Yahoo trade alert lists what each side gets, picks included, accepted or vetoed', () => {
+  const trade = { status: 'successful', teams: { a: 'Alpha', b: 'Bravo' },
+    players: [{ name: 'Puka Nacua (WR, LAR)', to: 'a' }, { name: 'Bijan Robinson (RB, ATL)', to: 'b' }],
+    picks: [{ round: 1, original: 'Bravo', to: 'a' }, { round: 3, original: 'Charlie', to: 'a' }] };
+  assert.equal(yahooTradeText(trade), '🔄 **Trade**\n**Alpha** gets Puka Nacua (WR, LAR), Rd 1 pick (orig. Bravo), Rd 3 pick (orig. Charlie)\n**Bravo** gets Bijan Robinson (RB, ATL)');
+  assert.equal(yahooTradeText({ ...trade, status: 'vetoed', players: [trade.players[0]], picks: [{ round: 2, original: 'Bravo', to: 'b' }] }),
+    '🚫 **Trade vetoed**\n**Alpha** was to get Puka Nacua (WR, LAR)\n**Bravo** was to get Rd 2 pick');
 });

@@ -8,6 +8,8 @@ Versions follow [semantic versioning](https://semver.org).
 - The weekly recap can be customized: copy `recap.example.js` to `recap.local.js` to choose its sections and add your own. The lowest scorer's line now reads "📉 Fewest points" by default.
 - The Yahoo weekly recap includes the league standings.
 - The Yahoo weekly recap shows the playoff picture until the playoffs start: clinched spots and byes, eliminated teams, and who gets in with a win next week.
+- The weekly recap has two new lines: the biggest bench mistake and the best pickup of the week.
+- With a Yahoo league set, its trades are posted to `#transactions` when they are accepted or vetoed.
 - `npm run yahoo-to-sleeper` lists the roster moves that would make a Sleeper league match a Yahoo league.
 
 ## 2.1.0 (2026-11-09)

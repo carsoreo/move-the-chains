@@ -35,6 +35,17 @@ export function describeTransaction(tx, players, names) {
   return `${LABEL[tx.type] ?? tx.type}${bid}\n${lines.join('\n')}`;
 }
 
+// A Yahoo trade the league accepted or vetoed, in the same style. `t` is one of yahooTrades()'s.
+export function yahooTradeText(t) {
+  const vetoed = t.status === 'vetoed';
+  const lines = Object.entries(t.teams).map(([key, name]) => {
+    const picks = t.picks.filter((p) => p.to === key).map((p) => `Rd ${p.round} pick${p.original && p.original !== name ? ` (orig. ${p.original})` : ''}`);
+    const gets = [...t.players.filter((p) => p.to === key).map((p) => p.name), ...picks];
+    return gets.length ? `**${name}** ${vetoed ? 'was to get' : 'gets'} ${gets.join(', ')}` : null;
+  }).filter(Boolean);
+  return `${vetoed ? '🚫 **Trade vetoed**' : LABEL.trade}\n${lines.join('\n')}`;
+}
+
 export function welcomeText(leagueName, channels, siteUrl) {
   const site = siteUrl ? ['', `**League history:** ${siteUrl} has every past champion, the record book, head-to-head records and old drafts.`] : [];
   return [
@@ -101,24 +112,39 @@ export function sleeperRecapWeek(nfl) {
 }
 
 // The same week shape from either league source:
-// { week, games: [[{ name, points }, …]], starters: [{ name, team, points }], standings?: [{ name, wins, losses, ties, points }] }
-export function sleeperWeek(week, matchups, names, players, rosters = []) {
+// { week, games: [[{ name, points }, …]], starters: [{ id, name, team, points, slot, pos }], bench?: the same with slot 'BN',
+//   adds?: [{ id, team }], standings?: [{ name, wins, losses, ties, points }] }
+// `slot` is the lineup slot a player was in and `pos` the positions he can play; `adds` are the week's waiver and
+// free-agent pickups. `slots` is the league's roster_positions and `txs` the week's transactions.
+export function sleeperWeek(week, matchups, names, players, rosters = [], slots = [], txs = []) {
   const name = (rid) => names[rid] ?? `Team ${rid}`;
   const games = Object.values(Object.groupBy(matchups.filter((m) => m.matchup_id), (m) => m.matchup_id))
     .map((g) => g.map((m) => ({ name: name(m.roster_id), points: m.custom_points ?? m.points ?? 0 }))); // custom_points: a commissioner's score override
-  const starters = matchups.flatMap((m) => (m.starters ?? [])
-    .filter((p) => p !== '0') // Sleeper's placeholder for an empty starting slot
-    .map((p) => ({ name: playerName(players, p), team: name(m.roster_id), points: m.players_points?.[p] ?? 0 })));
+  const starting = slots.filter((s) => s !== 'BN');
+  const away = new Set(rosters.flatMap((r) => [...(r.reserve ?? []), ...(r.taxi ?? [])])); // shortcut: today's IR and taxi squads, not that week's
+  const lineup = matchups.flatMap((m) => [
+    ...(m.starters ?? []).map((p, i) => [p, starting[i]]),
+    ...(m.players ?? []).filter((p) => !m.starters?.includes(p) && !away.has(p)).map((p) => [p, 'BN']),
+  ].filter(([p]) => p !== '0') // Sleeper's placeholder for an empty starting slot
+    .map(([p, slot]) => ({ id: p, name: playerName(players, p), team: name(m.roster_id), points: m.players_points?.[p] ?? 0, slot, pos: players[p]?.fantasy_positions ?? [players[p]?.position] })));
+  const starters = lineup.filter((p) => p.slot !== 'BN');
+  const bench = lineup.filter((p) => p.slot === 'BN');
+  const adds = txs.filter((t) => t.status === 'complete' && ['waiver', 'free_agent'].includes(t.type))
+    .flatMap((t) => Object.entries(t.adds ?? {}).map(([id, rid]) => ({ id, team: name(rid) })));
   // Sleeper ranks by wins, then points for.
   const pf = (r) => (r.settings?.fpts ?? 0) + (r.settings?.fpts_decimal ?? 0) / 100;
   const standings = rosters
     .map((r) => ({ name: name(r.roster_id), wins: r.settings?.wins ?? 0, losses: r.settings?.losses ?? 0, ties: r.settings?.ties ?? 0, points: pf(r) }))
     .toSorted((a, b) => b.wins - a.wins || b.points - a.points);
-  return { week, games, starters, standings };
+  return { week, games, starters, bench, adds, standings };
 }
 
 const pts = (n) => n.toFixed(2);
 const byPoints = (games) => games.flat().toSorted((a, b) => b.points - a.points);
+// Flex slots and the positions they take, under Sleeper's names and Yahoo's.
+const FLEX = { FLEX: 'RB WR TE', 'W/R/T': 'RB WR TE', WRRB_FLEX: 'RB WR', 'W/R': 'RB WR', REC_FLEX: 'WR TE', 'W/T': 'WR TE', SUPER_FLEX: 'QB RB WR TE', 'Q/W/R/T': 'QB RB WR TE', IDP_FLEX: 'DL LB DB' };
+// Whether a player with these positions may start in this lineup slot.
+export const fits = (slot, pos) => pos.some((p) => p === slot || FLEX[slot]?.split(' ').includes(p));
 
 // The parts a recap can have, each a function of the week that returns its lines.
 export const recapSections = {
@@ -132,6 +158,14 @@ export const recapSections = {
     const [w, l] = played.toSorted((a, b) => (b[0].points - b[1].points) - (a[0].points - a[1].points))[0];
     return [`💥 Biggest blowout: ${w.name} beat ${l.name} by ${pts(w.points - l.points)} (${pts(w.points)} to ${pts(l.points)})`];
   },
+  // shortcut: the single worst swap in the league, not the gap to a team's best possible lineup; sum the swaps if that's wanted.
+  bench: ({ starters, bench = [] }) => bench
+    .flatMap((b) => starters.filter((s) => s.team === b.team && fits(s.slot, b.pos)).map((s) => ({ b, s, lost: b.points - s.points })))
+    .filter((x) => x.lost > 0).toSorted((x, y) => y.lost - x.lost).slice(0, 1)
+    .map(({ b, s, lost }) => `🪑 Biggest bench mistake: ${b.team} sat ${b.name} (${pts(b.points)}) for ${s.name} (${pts(s.points)}), ${pts(lost)} points lost`),
+  pickup: ({ starters, adds = [] }) => starters.filter((s) => adds.some((a) => a.id === s.id && a.team === s.team))
+    .toSorted((a, b) => b.points - a.points).slice(0, 1)
+    .map((s) => `🛒 Best pickup of the week: ${s.name}, ${pts(s.points)} for ${s.team}`),
   standings: ({ standings = [] }) => (standings.length ? ['🏆 Standings:', ...recordTable(standings)] : []),
   playoffs: ({ week, standings = [], playoffs }) => {
     if (!playoffs?.teams || !playoffs.remaining.length) return [];
@@ -179,7 +213,7 @@ export function race(standings, remaining, spots) {
   return res;
 }
 export const recordTable = (rows) => rows.map((t, i) => `${i + 1}. ${t.name} ${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''} (${pts(t.points)})`);
-export const RECAP_SECTIONS = ['top', ['high', 'low'], 'blowout', 'standings', 'playoffs'];
+export const RECAP_SECTIONS = ['top', ['high', 'low'], 'blowout', ['bench', 'pickup'], 'standings', 'playoffs'];
 
 // `sections` lists the recap's blocks in order. An entry is a recapSections name or any other text, printed as is;
 // an array of entries makes one block with no blank lines inside.

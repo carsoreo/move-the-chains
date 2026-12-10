@@ -27,6 +27,7 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
   - Trades, including draft picks and FAAB.
   - Waiver claims, with the winning bid.
   - Free-agent pickups and commissioner moves.
+  - With a [Yahoo league](#yahoo-leagues) set, its trades too, in `#transactions` only: once when a trade is accepted, or when it is vetoed.
 - **Player news.** Every ten minutes, short fantasy updates from ESPN's free fantasy news feed, plus injury status changes, go to the `#player-news` of the team that rosters the player, and to the league-wide `#all-player-news`.
 - **Linking and roles.** `/link sleeper_username` connects a Discord account to a Sleeper team, mentions the member in their team channel, and gives them the server's **Manager** role. The league's commissioner also gets **Commissioner**.
 - **Trade block.**
@@ -52,13 +53,16 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
 
 💥 Biggest blowout: The Durham Haribon beat Ryan's Ravenous Team by 54.24 (142.36 to 88.12)
 
+🪑 Biggest bench mistake: The Downtown Champs sat Jaylen Waddle (WR, MIA) (22.40) for Zay Flowers (WR, BAL) (6.10), 16.30 points lost
+🛒 Best pickup of the week: Tyrone Tracy Jr. (RB, NYG), 19.70 for Ryan's Ravenous Team
+
 🏆 Standings:
 1. The Durham Haribon 6-1 (820.00)
 2. Ryan's Ravenous Team 5-2 (803.07)
 ...
 ```
 
-Top scorers count starters only. Standings use Sleeper's tiebreaker: wins, then points for.
+Top scorers count starters only. Standings use Sleeper's tiebreaker: wins, then points for. The bench mistake is the benched player who most outscored a starter he could have replaced, in the same position or in a flex slot that takes it; the best pickup is the top-scoring starter his team added from waivers or free agency that week. Either line is left out when there is nothing to report.
 
 To change the recap, copy `recap.example.js` to `recap.local.js` and edit it: pick which sections it has and in what order, and add lines of your own, such as a league in-joke or a rivalry table. Git ignores `recap.local.js`, so it stays on your machine; copy it to the server yourself.
 
@@ -172,6 +176,8 @@ The weekly recap can read a Yahoo league instead of Sleeper. Yahoo only serves f
    - `YAHOO_LEAGUE_ID` to the league number from the Yahoo URL.
 3. Run `npm run yahoo-auth` and follow the prompts. It saves `YAHOO_REFRESH_TOKEN` to `.env`.
 
+With `YAHOO_LEAGUE_ID` set, the bot also checks the Yahoo league every two minutes and posts each trade to `#transactions` when it is accepted or vetoed. On first run it records the existing trades without posting them.
+
 The Yahoo recap includes the league standings and, until the playoffs start, the playoff picture: who has clinched a spot or a bye, who is eliminated, and who gets in with a win next week.
 
 Remove `YAHOO_LEAGUE_ID` to switch the recap back to Sleeper.
@@ -190,7 +196,7 @@ Tests use Node's built-in runner and never touch the network: Sleeper and ESPN r
 | `src/bot.js` | The Discord client: channels, slash commands, roles and the polling loops |
 | `src/format.js` | Every message the bot posts, and the recap logic |
 | `src/sleeper.js` | Sleeper's API, its cached player list, and ESPN's player ids and news |
-| `src/yahoo.js` | Yahoo's Fantasy API, for recaps from a Yahoo league |
+| `src/yahoo.js` | Yahoo's Fantasy API, for recaps and trade alerts from a Yahoo league |
 | `scripts/` | `npm run recap` and `npm run yahoo-auth` |
 
 `src/bot.js` connects to Discord when it loads, so it isn't unit tested: logic worth testing lives in the other files. To try a change, run it against a test Discord server with its own `.env`. Never run a second copy against the real server while the production bot is up, or both will post everything.

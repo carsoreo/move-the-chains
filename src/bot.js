@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import { Client, GatewayIntentBits, ChannelType, Events, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { get, getPlayers, getPlayerNews, getEspnIds } from './sleeper.js';
-import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, sleeperWeek, sleeperRecapWeek, playerUpdateText, welcomeText, groupmeParts } from './format.js';
-import { getYahooWeek } from './yahoo.js';
+import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, sleeperWeek, sleeperRecapWeek, playerUpdateText, welcomeText, groupmeParts, yahooTradeText } from './format.js';
+import { getYahooWeek, yraw, yahooLeagueKey, yahooTrades, unseenTrades } from './yahoo.js';
 import { recap } from './recap.js';
 
 for (const key of ['DISCORD_TOKEN', 'GUILD_ID', 'LEAGUE_ID']) {
@@ -173,6 +173,17 @@ async function pollTransactions() {
   save();
 }
 
+// Yahoo trades, once the league accepts or vetoes one. Yahoo's teams aren't Sleeper rosters, so only #transactions hears.
+async function pollYahooTrades() {
+  const key = await yahooLeagueKey(process.env.YAHOO_LEAGUE_ID);
+  // A different league starts over, so its history is remembered and not posted.
+  const { post, seen } = unseenTrades(yahooTrades(await yraw(`league/${key}/transactions;types=trade`)), state.yahooTradesLeague === key ? state.seenYahooTrades : undefined);
+  // Remembered before sending, like pollTransactions: a failed send loses that alert and never repeats one.
+  Object.assign(state, { seenYahooTrades: seen, yahooTradesLeague: key });
+  save();
+  for (const t of post) await send(state.channels.transactions, yahooTradeText(t));
+}
+
 // Once a week's games are final, post its recap to GroupMe and #weekly-recap.
 // Reads the Yahoo league while YAHOO_LEAGUE_ID is set, otherwise the Sleeper league.
 async function postWeeklyRecap() {
@@ -183,7 +194,8 @@ async function postWeeklyRecap() {
     const nfl = await get('/state/nfl');
     const week = sleeperRecapWeek(nfl);
     if (week == null) return;
-    data = { id: `sleeper-${nfl.season}-${week}`, ...sleeperWeek(week, await get(`/league/${LEAGUE_ID}/matchups/${week}`), league.names, await getPlayers(), league.rosters) };
+    const [matchups, { roster_positions }, txs] = await Promise.all([`/matchups/${week}`, '', `/transactions/${week}`].map((p) => get(`/league/${LEAGUE_ID}${p}`)));
+    data = { id: `sleeper-${nfl.season}-${week}`, ...sleeperWeek(week, matchups, league.names, await getPlayers(), league.rosters, roster_positions, txs) };
   }
   if (!data || state.recap === data.id) return;
   const text = await recap(data);
@@ -335,7 +347,7 @@ client.once(Events.ClientReady, async () => {
   await postWelcome();
   const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   console.log(`CO Fantasy Bot v${version}: logged in as ${client.user.tag}, tracking ${league.rosters.length} teams`);
-  every(2 * 60 * 1000, async () => { await refreshLeague(guild); await pollTransactions(); });
+  every(2 * 60 * 1000, async () => { await refreshLeague(guild); await pollTransactions(); if (process.env.YAHOO_LEAGUE_ID) await pollYahooTrades(); });
   every(60 * 60 * 1000, postWeeklyRecap); // hourly: a recap only changes once a week
   every(10 * 60 * 1000, pollNews); // one ESPN request per rostered player
 });

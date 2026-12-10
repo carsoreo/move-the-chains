@@ -57,15 +57,29 @@ export function yahooGames(scoreboard) {
     list(matchup.teams).map(({ team }) => ({ key: team.team_key, name: team.name, points: Number(team.team_points?.total ?? 0) })));
 }
 
-export function yahooStarters(roster, teamName) {
-  return list(roster.players)
-    .map(({ player }) => player)
-    .filter((p) => !['BN', 'IR'].includes(p.selected_position?.position))
-    .map((p) => ({
-      name: `${p.name.full} (${p.display_position}, ${(p.editorial_team_abbr ?? 'FA').toUpperCase()})`,
-      team: teamName,
-      points: Number(p.player_points?.total ?? 0),
-    }));
+const playerName = (p) => `${p.name.full} (${p.display_position}, ${(p.editorial_team_abbr ?? 'FA').toUpperCase()})`;
+
+// A team's week: every player with the slot he was in and the positions he can play. flatten() keeps only the
+// last of eligible_positions, so `pos` comes from display_position ("WR,RB").
+const lineup = (roster, teamName) => list(roster.players).map(({ player: p }) => ({
+  id: p.player_key,
+  name: playerName(p),
+  team: teamName,
+  points: Number(p.player_points?.total ?? 0),
+  slot: p.selected_position?.position,
+  pos: (p.display_position ?? '').split(','),
+}));
+export const yahooStarters = (roster, teamName) => lineup(roster, teamName).filter((p) => !/^(BN|IR)/.test(p.slot)); // IR, IR+
+export const yahooBench = (roster, teamName) => lineup(roster, teamName).filter((p) => p.slot === 'BN');
+
+// Waiver and free-agent pickups from `since` (ms) on: [{ id, team }], from `league/{key}/transactions;types=add,drop` (a swap is one "add/drop" transaction).
+// `names` is team key -> name.
+export function yahooAdds(transactions, names, since) {
+  return list(transactions).map(({ transaction }) => transaction)
+    .filter((t) => t.status === 'successful' && t.timestamp * 1000 >= since)
+    .flatMap((t) => list(t.players).map(({ player }) => ({ ...player.transaction_data, id: player.player_key })))
+    .filter((d) => d.type === 'add' && ['waivers', 'freeagents'].includes(d.source_type))
+    .map((d) => ({ id: d.id, team: names[d.destination_team_key] }));
 }
 
 export function yahooStandings(standings) {
@@ -97,6 +111,28 @@ export function yahooPicks(content) {
   return [...owner.values()].filter((p) => p.owner !== p.original).toSorted((a, b) => a.round - b.round);
 }
 
+// Trades as [{ key, status, timestamp, teams: { teamKey: name }, players: [{ name, to }], picks: [{ round, original, to }] }]
+// (`to` is a team key, `original` a team name), from the raw reply of `league/{key}/transactions;types=trade`.
+export function yahooTrades(content) {
+  if (!content.league?.[1]) throw new Error('Yahoo sent no transaction list'); // an odd reply must not look like a league with no trades
+  const txs = content.league[1].transactions ?? {};
+  return Object.keys(txs).filter((k) => /^\d+$/.test(k)).map((k) => txs[k].transaction ?? []).map(([t = {}, body = {}]) => ({
+    key: t.transaction_key,
+    status: t.status,
+    timestamp: Number(t.timestamp),
+    teams: { [t.trader_team_key]: t.trader_team_name, [t.tradee_team_key]: t.tradee_team_name },
+    players: list(flatten(body).players).map(({ player: p }) => ({ name: playerName(p), to: p.transaction_data?.destination_team_key })),
+    picks: (t.picks ?? []).map((p) => flatten(p.pick)).map((p) => ({ round: Number(p.round), original: p.original_team_name, to: p.destination_team_key })),
+  }));
+}
+
+// The accepted and vetoed trades not posted yet, oldest first, and the keys to remember. `seen` is undefined on
+// the first run, when the league's history is remembered instead of posted.
+export function unseenTrades(trades, seen) {
+  const fresh = trades.filter((t) => ['successful', 'vetoed'].includes(t.status) && !seen?.includes(t.key)).toSorted((a, b) => a.timestamp - b.timestamp);
+  return { post: seen ? fresh : [], seen: [...(seen ?? []), ...fresh.map((t) => t.key)].slice(-1000) };
+}
+
 // The week to recap: the last finished one. Once the season is over, current_week stops at the final week, so
 // the final week itself counts as finished.
 export function recapWeek(league) {
@@ -104,19 +140,26 @@ export function recapWeek(league) {
   return week >= Number(league.start_week) ? week : null;
 }
 
-// The last finished week of a Yahoo league: every matchup's score and every starter's points.
+export const yahooLeagueKey = async (leagueId) => `${(await yget('game/nfl')).game.game_key}.l.${leagueId}`;
+
+// The last finished week of a Yahoo league: every matchup's score, every starter's and bench player's points, and the week's pickups.
 export async function getYahooWeek(leagueId) {
-  const { game } = await yget('game/nfl');
-  const key = `${game.game_key}.l.${leagueId}`;
+  const key = await yahooLeagueKey(leagueId);
   const { league } = await yget(`league/${key}`);
   const week = recapWeek(league);
   if (week == null) return null;
-  const games = yahooGames((await yget(`league/${key}/scoreboard;week=${week}`)).league.scoreboard);
+  const { scoreboard } = (await yget(`league/${key}/scoreboard;week=${week}`)).league;
+  const games = yahooGames(scoreboard);
   const starters = [];
+  const bench = [];
   for (const t of games.flat()) {
     const { team } = await yget(`team/${t.key}/roster;week=${week}/players/stats;type=week;week=${week}`);
     starters.push(...yahooStarters(team.roster, t.name));
+    bench.push(...yahooBench(team.roster, t.name));
   }
+  // A pickup counts for the week from the day it starts (week_start, "2026-11-03"); with no date there are none.
+  const adds = yahooAdds((await yget(`league/${key}/transactions;types=add,drop`)).league.transactions,
+    Object.fromEntries(games.flat().map((t) => [t.key, t.name])), Date.parse(list(scoreboard.matchups)[0]?.matchup.week_start));
   // Yahoo only has the standings as they are now, which is the recap week's as long as the recap runs before the next games.
   const standings = yahooStandings((await yget(`league/${key}/standings`)).league.standings);
   // The playoff picture needs how many teams get in and the regular-season games still to play.
@@ -127,5 +170,5 @@ export async function getYahooWeek(leagueId) {
     remaining.push(yahooGames(scoreboard).filter((g) => g.length === 2).map((g) => g.map((t) => t.key)));
   }
   const playoffs = { teams: Number(settings?.num_playoff_teams) || 0, remaining };
-  return { id: `yahoo-${league.season}-${week}`, leagueKey: key, week, games, starters, standings, playoffs };
+  return { id: `yahoo-${league.season}-${week}`, leagueKey: key, week, games, starters, bench, adds, standings, playoffs };
 }
