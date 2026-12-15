@@ -190,9 +190,13 @@ export const recapSections = {
   bracket: ({ week, standings = [], playoffs: p }) => {
     if (!p?.rounds?.length) return [];
     const team = new Map(standings.map((t) => [t.key, t]));
-    const seeded = (k) => `${team.get(k)?.name ?? k} (${team.get(k)?.seed ?? '?'})`;
-    const label = (w) => (w === p.end ? 'Championship' : w === p.end - 1 ? 'Semifinals' : `Round ${w - p.start + 1}`);
+    // GroupMe shows plain text only, so headers are caps with emoji, and each game gets its own block.
+    const name = (k) => team.get(k)?.name ?? k;
+    const seeded = (k) => `(${team.get(k)?.seed ?? '?'}) ${name(k)}`;
+    const label = (w) => (w === p.end ? 'CHAMPIONSHIP' : w === p.end - 1 ? 'SEMIFINALS' : `ROUND ${w - p.start + 1}`);
     const alive = new Set(standings.filter((t) => t.seed && t.seed <= p.teams).map((t) => t.key));
+    // GroupMe posts split at blank lines, so a header has no blank line before its first game.
+    const block = (header, games) => [header, ...games.flatMap((g, i) => (i ? ['', ...g] : g))];
     const out = [];
     for (const { week: w, games } of p.rounds) {
       // A game between two teams still alive is a bracket game; any other (a 3rd place game) is left out.
@@ -201,8 +205,8 @@ export const recapSections = {
       if (w > week) {
         if (!pairs.length) continue; // Yahoo hasn't set next week's games yet
         const byes = [...alive].filter((k) => !pairs.flat().some((t) => t.key === k));
-        out.push('', `${label(w)}, week ${w}:`, ...pairs.map(([a, b]) => `${seeded(a.key)} vs ${seeded(b.key)}`),
-          ...(byes.length ? [`Bye: ${byes.map(seeded).join(', ')}`] : []));
+        out.push('', ...block(`🏈 ${label(w)} · WEEK ${w} 🏈`, pairs.map(([a, b]) => [seeded(a.key), `🆚 ${seeded(b.key)}`])),
+          ...(byes.length ? ['', `😴 Bye: ${byes.map(seeded).join(', ')}`] : []));
         continue;
       }
       const results = pairs.map((pair) => {
@@ -213,10 +217,12 @@ export const recapSections = {
         return { win, lose };
       });
       if (w < week || !results.length) continue;
-      out.push('', w === p.end ? 'Championship result:' : w === p.end - 1 ? 'Semifinal results:' : `${label(w)} results:`, ...results.map(({ win, lose }) => `${seeded(win.key)} beat ${seeded(lose.key)}, ${pts(win.points)} to ${pts(lose.points)}`));
-      if (w === p.end && results.length === 1) out.push('', `🏆 League champion: ${team.get(results[0].win.key)?.name ?? results[0].win.name}`);
+      const final = w === p.end && results.length === 1;
+      out.push('', ...block(final ? '🏆 CHAMPIONSHIP RESULT 🏆' : `🏆 ${w === p.end - 1 ? 'SEMIFINAL' : label(w)} RESULTS 🏆`,
+        results.map(({ win, lose }) => [`${final ? '👑' : '✅'} ${seeded(win.key)}: ${pts(win.points)}`, `❌ ${seeded(lose.key)}: ${pts(lose.points)}`])));
+      if (final) out.push('', '👑👑 LEAGUE CHAMPION 👑👑', name(results[0].win.key));
     }
-    return out.length ? ['🏆 Playoffs', ...out.slice(1)] : [];
+    return out.slice(1);
   },
 };
 

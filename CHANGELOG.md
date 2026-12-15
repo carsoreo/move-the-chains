@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.3.1 (2026-12-15)
+
+- The playoff bracket stands out more in GroupMe: caps headers with emoji, seeds before names, each game on its own lines, and ✅/❌ for winners and losers.
+
 ## 2.3.0 (2026-12-15)
 
 - The Yahoo weekly recap shows the playoff bracket from the last regular-season week on: each round's results and the next round's games with seeds and byes, then the league champion. Consolation and 3rd place games are left out.
