@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.3.0 (2026-12-15)
+
+- The Yahoo weekly recap shows the playoff bracket from the last regular-season week on: each round's results and the next round's games with seeds and byes, then the league champion. Consolation and 3rd place games are left out.
+
 ## 2.2.0 (2026-12-10)
 
 - The weekly recap is also posted in Discord, in a new `#weekly-recap` channel.
