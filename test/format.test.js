@@ -231,3 +231,29 @@ test('a Yahoo trade alert lists what each side gets, picks included, accepted or
   assert.equal(yahooTradeText({ ...trade, status: 'vetoed', players: [trade.players[0]], picks: [{ round: 2, original: 'Bravo', to: 'b' }] }),
     '🚫 **Trade vetoed**\n**Alpha** was to get Puka Nacua (WR, LAR)\n**Bravo** was to get Rd 2 pick');
 });
+
+test('playoff bracket: round 1 preview with byes, results with the next round, then the champion', () => {
+  const t = (key, seed) => ({ key, name: key, wins: 0, losses: 0, ties: 0, points: 0, seed });
+  const standings = ['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((k, i) => t(k, i + 1)); // G missed the playoffs
+  const g = (a, ap, b, bp, winner) => ({ winner, teams: [{ key: a, name: a, points: ap }, { key: b, name: b, points: bp }] });
+  const r1 = { week: 15, games: [g('F', 0, 'C', 0), g('D', 0, 'E', 0)] };
+  const playoffs = (rounds) => ({ teams: 6, remaining: [], start: 15, end: 17, rounds });
+  assert.deepEqual(recapSections.bracket({ week: 14, standings, playoffs: playoffs([r1]) }), [
+    '🏆 Playoffs', 'Round 1, week 15:', 'C (3) vs F (6)', 'D (4) vs E (5)', 'Bye: A (1), B (2)',
+  ]);
+  const r1done = { week: 15, games: [g('F', 101.5, 'C', 99, 'F'), g('D', 120, 'E', 80, 'D')] };
+  const r2 = { week: 16, games: [g('A', 0, 'F', 0), g('B', 0, 'D', 0)] }; // reseeded
+  assert.deepEqual(recapSections.bracket({ week: 15, standings, playoffs: playoffs([r1done, r2]) }), [
+    '🏆 Playoffs', 'Round 1 results:', 'F (6) beat C (3), 101.50 to 99.00', 'D (4) beat E (5), 120.00 to 80.00',
+    '', 'Semifinals, week 16:', 'A (1) vs F (6)', 'B (2) vs D (4)',
+  ]);
+  const r2done = { week: 16, games: [g('A', 90, 'F', 95, 'F'), g('B', 110, 'D', 100, 'B')] };
+  const r3 = { week: 17, games: [g('B', 130, 'F', 130.5, 'F'), g('A', 100, 'D', 90, 'A')] }; // A vs D: 3rd place game
+  assert.deepEqual(recapSections.bracket({ week: 17, standings, playoffs: playoffs([r1done, r2done, r3]) }), [
+    '🏆 Playoffs', 'Championship result:', 'F (6) beat B (2), 130.50 to 130.00', '', '🏆 League champion: F',
+  ]);
+  assert.deepEqual(recapSections.bracket({ week: 10, standings, playoffs: playoffs([]) }), []);
+  assert.deepEqual(recapSections.bracket({ week: 14, standings }), []); // Sleeper: no bracket
+  // No seeds from Yahoo: no results heading with nothing under it.
+  assert.deepEqual(recapSections.bracket({ week: 16, standings: standings.map((s) => ({ ...s, seed: null })), playoffs: playoffs([r1done, r2done]) }), []);
+});

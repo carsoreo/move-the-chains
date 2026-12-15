@@ -186,6 +186,38 @@ export const recapSections = {
       ...line('• Still in the hunt for a bye', bye && open(bye), 'alive'), ...line(playoffs.remaining.length > 1 ? '• Still alive' : '• Needs help to get in', open(spot), 'alive')];
     return ['🎟️ Playoff picture:', ...done, ...(next.length ? ['', `Week ${week + 1}:`, ...next] : [])];
   },
+  // The winners' bracket (Yahoo only): this week's playoff results and next week's games, with seeds.
+  bracket: ({ week, standings = [], playoffs: p }) => {
+    if (!p?.rounds?.length) return [];
+    const team = new Map(standings.map((t) => [t.key, t]));
+    const seeded = (k) => `${team.get(k)?.name ?? k} (${team.get(k)?.seed ?? '?'})`;
+    const label = (w) => (w === p.end ? 'Championship' : w === p.end - 1 ? 'Semifinals' : `Round ${w - p.start + 1}`);
+    const alive = new Set(standings.filter((t) => t.seed && t.seed <= p.teams).map((t) => t.key));
+    const out = [];
+    for (const { week: w, games } of p.rounds) {
+      // A game between two teams still alive is a bracket game; any other (a 3rd place game) is left out.
+      const pairs = games.filter((g) => g.teams.length === 2 && g.teams.every((t) => alive.has(t.key)))
+        .map((g) => g.teams.toSorted((a, b) => (team.get(a.key)?.seed ?? 99) - (team.get(b.key)?.seed ?? 99)));
+      if (w > week) {
+        if (!pairs.length) continue; // Yahoo hasn't set next week's games yet
+        const byes = [...alive].filter((k) => !pairs.flat().some((t) => t.key === k));
+        out.push('', `${label(w)}, week ${w}:`, ...pairs.map(([a, b]) => `${seeded(a.key)} vs ${seeded(b.key)}`),
+          ...(byes.length ? [`Bye: ${byes.map(seeded).join(', ')}`] : []));
+        continue;
+      }
+      const results = pairs.map((pair) => {
+        // Yahoo names the winner, tiebreaks included; points decide if it hasn't yet.
+        const win = pair.find((t) => t.key === games.find((g) => g.teams.includes(pair[0]))?.winner) ?? pair.toSorted((a, b) => b.points - a.points)[0];
+        const lose = pair.find((t) => t !== win);
+        alive.delete(lose.key);
+        return { win, lose };
+      });
+      if (w < week || !results.length) continue;
+      out.push('', w === p.end ? 'Championship result:' : w === p.end - 1 ? 'Semifinal results:' : `${label(w)} results:`, ...results.map(({ win, lose }) => `${seeded(win.key)} beat ${seeded(lose.key)}, ${pts(win.points)} to ${pts(lose.points)}`));
+      if (w === p.end && results.length === 1) out.push('', `🏆 League champion: ${team.get(results[0].win.key)?.name ?? results[0].win.name}`);
+    }
+    return out.length ? ['🏆 Playoffs', ...out.slice(1)] : [];
+  },
 };
 
 // Where each team stands for a top-`spots` finish, from every win/loss/tie outcome of the games left. A tie counts
@@ -213,7 +245,7 @@ export function race(standings, remaining, spots) {
   return res;
 }
 export const recordTable = (rows) => rows.map((t, i) => `${i + 1}. ${t.name} ${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''} (${pts(t.points)})`);
-export const RECAP_SECTIONS = ['top', ['high', 'low'], 'blowout', ['bench', 'pickup'], 'standings', 'playoffs'];
+export const RECAP_SECTIONS = ['top', ['high', 'low'], 'blowout', ['bench', 'pickup'], 'standings', 'playoffs', 'bracket'];
 
 // `sections` lists the recap's blocks in order. An entry is a recapSections name or any other text, printed as is;
 // an array of entries makes one block with no blank lines inside.

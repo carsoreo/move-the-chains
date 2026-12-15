@@ -178,7 +178,7 @@ The weekly recap can read a Yahoo league instead of Sleeper. Yahoo only serves f
 
 With `YAHOO_LEAGUE_ID` set, the bot also checks the Yahoo league every two minutes and posts each trade to `#transactions` when it is accepted or vetoed. On first run it records the existing trades without posting them.
 
-The Yahoo recap includes the league standings and, until the playoffs start, the playoff picture: who has clinched a spot or a bye, who is eliminated, and who gets in with a win next week.
+The Yahoo recap includes the league standings and, until the playoffs start, the playoff picture: who has clinched a spot or a bye, who is eliminated, and who gets in with a win next week. From the last regular-season week on, it also shows the playoff bracket: each round's results and the next round's games, with seeds and byes, then the league champion.
 
 Remove `YAHOO_LEAGUE_ID` to switch the recap back to Sleeper.
 

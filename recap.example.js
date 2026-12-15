@@ -4,7 +4,8 @@
 //   - a built-in section: 'top' (top 3 scorers), 'high' (most points), 'low' (fewest points),
 //     'blowout' (biggest blowout), 'bench' (biggest bench mistake: the benched player who most outscored a starter
 //     he could have replaced), 'pickup' (best pickup of the week: the top-scoring starter added from waivers or
-//     free agency that week), 'standings', 'playoffs' (playoff picture, Yahoo only)
+//     free agency that week), 'standings', 'playoffs' (playoff picture, Yahoo only),
+//     'bracket' (playoff results and next week's games with seeds, Yahoo only)
 //   - a function of the week that returns a line, a list of lines, or nothing to skip it. It can be async.
 //   - an array of entries, to keep them in one block with no blank line between them
 //

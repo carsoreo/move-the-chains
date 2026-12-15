@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flatten, recapWeek, yahooPicks, yahooStandings, yahooAdds, yahooTrades, unseenTrades } from '../src/yahoo.js';
+import { flatten, recapWeek, yahooBracket, yahooPicks, yahooStandings, yahooAdds, yahooTrades, unseenTrades } from '../src/yahoo.js';
 
 test('yahooStandings reads records and points, in rank order', () => {
-  const team = (name, rank, wins, losses, pf) => ({ team: { team_key: name, name, team_standings: { rank, outcome_totals: { wins, losses, ties: 0 }, points_for: pf } } });
+  const team = (name, rank, wins, losses, pf) => ({ team: { team_key: name, name, team_standings: { rank, playoff_seed: rank, outcome_totals: { wins, losses, ties: 0 }, points_for: pf } } });
   assert.deepEqual(yahooStandings({ teams: [team('B', '2', '8', '5', '1400.5'), team('A', 1, '9', '4', '1500.12')] }), [
-    { key: 'A', name: 'A', wins: 9, losses: 4, ties: 0, points: 1500.12 },
-    { key: 'B', name: 'B', wins: 8, losses: 5, ties: 0, points: 1400.5 },
+    { key: 'A', name: 'A', wins: 9, losses: 4, ties: 0, points: 1500.12, seed: 1 },
+    { key: 'B', name: 'B', wins: 8, losses: 5, ties: 0, points: 1400.5, seed: 2 },
   ]);
 });
 
@@ -87,4 +87,11 @@ test('unseenTrades posts accepted and vetoed trades once, oldest first, and noth
   assert.deepEqual(unseenTrades(trades, ['a', 'b', 'c']).post, []);
   assert.equal(unseenTrades(trades, Array.from({ length: 1000 }, (_, i) => `old${i}`)).seen.length, 1000); // capped like the other saved ids
   assert.throws(() => yahooTrades({ error: 'busy' })); // an odd reply is an error, not an empty league
+});
+
+test('yahooBracket keeps playoff games, not consolation or regular-season ones', () => {
+  const m = (is_playoffs, is_consolation, winner_team_key) => ({ matchup: { is_playoffs, is_consolation, winner_team_key, teams: [{ team: { team_key: 'A', name: 'A', team_points: { total: '1' } } }, { team: { team_key: 'B', name: 'B', team_points: { total: '2' } } }] } });
+  assert.deepEqual(yahooBracket({ matchups: [m('1', '0', 'B'), m('1', '1'), m('0', '0')] }), [
+    { winner: 'B', teams: [{ key: 'A', name: 'A', points: 1 }, { key: 'B', name: 'B', points: 2 }] },
+  ]);
 });

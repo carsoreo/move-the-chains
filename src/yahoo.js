@@ -57,6 +57,14 @@ export function yahooGames(scoreboard) {
     list(matchup.teams).map(({ team }) => ({ key: team.team_key, name: team.name, points: Number(team.team_points?.total ?? 0) })));
 }
 
+// A playoff week's games, consolation games left out: [{ winner (team key, once decided), teams: yahooGames' pair }].
+export function yahooBracket(scoreboard) {
+  const games = yahooGames(scoreboard);
+  return list(scoreboard.matchups).map(({ matchup: m }, i) => ({ m, teams: games[i] }))
+    .filter(({ m }) => Number(m.is_playoffs) === 1 && Number(m.is_consolation) !== 1)
+    .map(({ m, teams }) => ({ winner: m.winner_team_key, teams }));
+}
+
 const playerName = (p) => `${p.name.full} (${p.display_position}, ${(p.editorial_team_abbr ?? 'FA').toUpperCase()})`;
 
 // A team's week: every player with the slot he was in and the positions he can play. flatten() keeps only the
@@ -93,6 +101,7 @@ export function yahooStandings(standings) {
       losses: Number(s.outcome_totals?.losses ?? 0),
       ties: Number(s.outcome_totals?.ties ?? 0),
       points: Number(s.points_for ?? 0),
+      seed: Number(s.playoff_seed) || null, // the regular-season finish, which stays put through the playoffs
     }));
 }
 
@@ -169,6 +178,12 @@ export async function getYahooWeek(leagueId) {
     const { scoreboard } = (await yget(`league/${key}/scoreboard;week=${w}`)).league;
     remaining.push(yahooGames(scoreboard).filter((g) => g.length === 2).map((g) => g.map((t) => t.key)));
   }
-  const playoffs = { teams: Number(settings?.num_playoff_teams) || 0, remaining };
+  // The bracket: every playoff round played so far, and next week's if it's a playoff week.
+  const start = Number(settings?.playoff_start_week) || 0, end = Number(league.end_week);
+  const rounds = [];
+  for (let w = start; start && w <= Math.min(week + 1, end); w++) {
+    rounds.push({ week: w, games: yahooBracket(w === week ? scoreboard : (await yget(`league/${key}/scoreboard;week=${w}`)).league.scoreboard) });
+  }
+  const playoffs = { teams: Number(settings?.num_playoff_teams) || 0, remaining, start, end, rounds };
   return { id: `yahoo-${league.season}-${week}`, leagueKey: key, week, games, starters, bench, adds, standings, playoffs };
 }
