@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## 2.4.0 (2026-12-22)
+
+- New `playoffFinish` in src/format.js: how far each playoff team got, from the winners' bracket games played so far. Each round's losers drop out together; placement and consolation games don't count. A league's recap.local.js can use it for next year's draft order.
+
 ## 2.3.1 (2026-12-15)
 
 - The playoff bracket stands out more in GroupMe: caps headers with emoji, seeds before names, each game on its own lines, and ✅/❌ for winners and losers.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText } from '../src/format.js';
+import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText, playoffFinish } from '../src/format.js';
 import { flatten, yahooGames, yahooStarters, yahooBench } from '../src/yahoo.js';
 
 const players = {
@@ -256,4 +256,21 @@ test('playoff bracket: round 1 preview with byes, results with the next round, t
   assert.deepEqual(recapSections.bracket({ week: 14, standings }), []); // Sleeper: no bracket
   // No seeds from Yahoo: no results heading with nothing under it.
   assert.deepEqual(recapSections.bracket({ week: 16, standings: standings.map((s) => ({ ...s, seed: null })), playoffs: playoffs([r1done, r2done]) }), []);
+});
+
+test('playoff finish: the losers of each round drop out as a group, placement games are ignored, and the champion is last alive', () => {
+  const g = (winner, a, b) => ({ winner, teams: [{ key: a, points: 0 }, { key: b, points: 0 }] });
+  const keys = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const r1 = [g('F', 'C', 'F'), g('E', 'D', 'E')]; // A and B have byes
+  const r2 = [g('A', 'A', 'F'), g('E', 'B', 'E'), g('C', 'C', 'D'), g(null, 'X', 'Y')]; // C-D: 5th place game; X-Y: consolation
+  const r3 = [g('E', 'A', 'E'), g('F', 'B', 'F')]; // final and 3rd place game
+  const show = (w) => playoffFinish(keys, w).map(({ lo, hi, keys: k, alive }) => `${lo}-${hi}:${k.join('')}${alive ? '*' : ''}`);
+  assert.deepEqual(show([]), ['1-6:ABCDEF*']);
+  assert.deepEqual(show([r1]), ['1-4:ABEF*', '5-6:CD']);
+  assert.deepEqual(show([r1, r2]), ['1-2:AE*', '3-4:FB', '5-6:CD']);
+  assert.deepEqual(show([r1, r2, r3]), ['1-1:E', '2-2:A', '3-4:FB', '5-6:CD']);
+  // a game without a winner (not final yet, or tied) holds the whole round
+  assert.deepEqual(show([[g(null, 'C', 'F'), g('E', 'D', 'E')]]), ['1-6:ABCDEF*']);
+  // and every round after it, so a later placement game can't count
+  assert.deepEqual(show([[g(null, 'C', 'F'), g('E', 'D', 'E')], r2]), ['1-6:ABCDEF*']);
 });

@@ -147,6 +147,24 @@ const FLEX = { FLEX: 'RB WR TE', 'W/R/T': 'RB WR TE', WRRB_FLEX: 'RB WR', 'W/R':
 export const fits = (slot, pos) => pos.some((p) => p === slot || FLEX[slot]?.split(' ').includes(p));
 
 // The parts a recap can have, each a function of the week that returns its lines.
+// How far each playoff team got, from the winners' bracket games played so far. `keys` are the playoff teams, `weeks`
+// a list of game lists ({ winner, teams: [{ key }] }); other games, such as placement or consolation games, are ignored.
+// The teams still alive share the top places; each round's losers take the places just below them, as one group.
+// Returns [{ lo, hi, keys, alive }] from 1st place down. A week counts once Yahoo names a winner for each of its games.
+export function playoffFinish(keys, weeks) {
+  const groups = [{ lo: 1, hi: keys.length, keys: [...keys], alive: true }];
+  for (const games of weeks) {
+    const top = groups[0];
+    if (top.keys.length < 2) break;
+    const played = games.filter((m) => m.teams.length === 2 && m.teams.every((t) => top.keys.includes(t.key)));
+    if (!played.length || played.some((m) => !m.winner)) break; // later rounds wait for this one
+    const losers = played.map((m) => m.teams.find((t) => t.key !== m.winner).key);
+    const left = top.keys.filter((k) => !losers.includes(k));
+    groups.splice(0, 1, { lo: 1, hi: left.length, keys: left, alive: left.length > 1 }, { lo: left.length + 1, hi: top.hi, keys: losers, alive: false });
+  }
+  return groups;
+}
+
 export const recapSections = {
   top: ({ starters }) => ['🔥 Top scorers:', ...starters.toSorted((a, b) => b.points - a.points).slice(0, 3)
     .map((s, i) => `${i + 1}. ${s.name}: ${pts(s.points)} for ${s.team}`)],
