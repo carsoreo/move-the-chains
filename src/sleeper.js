@@ -21,15 +21,19 @@ let cache; // { at, players }
 // Sleeper asks that the ~5MB player map be fetched at most once a day, so it's cached on disk.
 export async function getPlayers() {
   if (cache && Date.now() - cache.at < DAY) return cache.players;
+  let saved; // the copy on disk
   try {
-    const { mtimeMs } = fs.statSync(PLAYERS_FILE);
-    if (Date.now() - mtimeMs < DAY) {
-      cache = { at: mtimeMs, players: JSON.parse(fs.readFileSync(PLAYERS_FILE, 'utf8')) };
-      return cache.players;
-    }
+    saved = { at: fs.statSync(PLAYERS_FILE).mtimeMs, players: JSON.parse(fs.readFileSync(PLAYERS_FILE, 'utf8')) };
+    if (Date.now() - saved.at < DAY) return (cache = saved).players;
   } catch {}
-  const players = await get('/players/nfl');
-  writeAtomic(PLAYERS_FILE, JSON.stringify(players));
-  cache = { at: Date.now(), players };
-  return players;
+  try {
+    const players = await get('/players/nfl');
+    writeAtomic(PLAYERS_FILE, JSON.stringify(players));
+    cache = { at: Date.now(), players };
+  } catch (err) {
+    if (!saved) throw err;
+    console.error(`Using yesterday's player list for another hour: ${err.message}`);
+    cache = { at: Date.now() - DAY + 60 * 60 * 1000, players: saved.players };
+  }
+  return cache.players;
 }

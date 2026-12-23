@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText, playoffFinish, injuryText, trendingText, card } from '../src/format.js';
+import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText, playoffFinish, injuryText, trendingText, card, headlineText } from '../src/format.js';
 import { flatten, yahooGames, yahooStarters, yahooBench } from '../src/yahoo.js';
 
 const players = {
@@ -99,6 +99,8 @@ test('a card puts the first line in the message, the rest in an embed, and only 
   assert.equal(m.content, 'First <@9>');
   assert.deepEqual(m.allowedMentions, { users: ['9'] });
   assert.deepEqual(m.embeds, [{ description: 'Second\n\nThird @everyone', color: 5, title: 'Read', url: 'https://x.test', thumbnail: { url: 'https://x.test/a.jpg' }, footer: { text: 'Foot' } }]);
+  assert.deepEqual(card('Headline', { url: 'https://x.test', link: 'Read' }).embeds, [{ color: undefined, title: 'Read', url: 'https://x.test' }]);
+  assert.ok(headlineText({ title: 'T', text: 'word '.repeat(2000) }).length < 750);
   assert.deepEqual(card('Only a line'), { content: 'Only a line', embeds: [], allowedMentions: { users: [] } });
   // Discord allows 4096 characters in an embed: a long text is split between blocks and nothing is lost.
   const long = Array.from({ length: 5 }, (_, i) => String(i).repeat(1500)).join('\n\n'), embeds = card(`T\n${long}`).embeds;

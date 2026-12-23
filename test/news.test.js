@@ -23,6 +23,7 @@ test('feeds are read into plain text, oldest first', () => {
     text: "Walker (ankle) is out, the team's site reports.", at: Date.UTC(2026, 11, 23, 1, 14) });
   assert.deepEqual(headline, { id: 'https://news.test/?p=1', title: 'Bears ‘close’ to a deal', link: 'https://news.test/1', text: 'The Bears & their left tackle […]', at: Date.UTC(2026, 11, 22, 20) });
   assert.deepEqual(parseFeed('<html>not a feed</html>'), []);
+  assert.equal(parseFeed('<item><guid>1</guid><title>Snaps &amp;lt;50% but &amp;gt;5 targets</title></item>')[0].title, 'Snaps <50% but >5 targets');
 });
 
 test('links that are not web addresses are dropped', () => {

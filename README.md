@@ -32,7 +32,7 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
   - With a [Yahoo league](#yahoo-leagues) set, its trades too, in `#transactions` only: once when a trade is accepted, or when it is vetoed.
 - **Player news.** Short updates from [RotoWire's RSS feed](https://www.rotowire.com/rss/) go to the `#player-news` of the team that rosters the player and to `#all-player-news`, with the player's photo and a link. The bot checks again as soon as the feed's cached copy expires, so news arrives within about five minutes of RotoWire publishing it. Injury status changes from Sleeper's daily player list are posted as one report.
 - **NFL headlines.** `#nfl-headlines` follows [Pro Football Rumors](https://www.profootballrumors.com). Set `HEADLINES_FEED` to use another RSS feed, or to `off`.
-- **Linking and roles.** `/link sleeper_username` connects a Discord account to a Sleeper team, mentions the member in their team channel, and gives them the **Manager** role. The bot makes the role if the server doesn't have one, with no special permissions.
+- **Linking and roles.** `/link sleeper_username` connects a Discord account to a Sleeper team, mentions the member in their team channel, and gives them the **Manager** role. The bot makes the role if the server doesn't have one, with no special permissions. If your own Manager role can manage the server or its members, `/link` won't hand it out.
   - A Sleeper account can be linked to one Discord account. `/unlink` undoes it; someone who can manage the server can unlink anyone.
   - Sleeper has no way to prove who owns a username, so the league commissioner only gets the **Commissioner** role if they can already manage the Discord server.
 - **`/trending`** lists the most-added players on Sleeper who are still free in your league.
@@ -74,7 +74,7 @@ To change the recap, copy `recap.example.js` to `recap.local.js` and edit it: pi
 
 ### Notes
 
-- On first run the bot records existing transactions and news without posting them, so a fresh start doesn't flood the channels.
+- On first run the bot records existing transactions and news without posting them, so a fresh start doesn't flood the channels. The one thing it does post is the last finished week's recap, once.
 - Sleeper caches its API for up to ten minutes, so new moves can take that long to appear.
 - `npm run recap` prints the latest recap without posting it. `npm run recap -- <week> [leagueId]` prints a week of a Sleeper league.
 - A recap longer than GroupMe's 1000 characters goes out as two or more posts, split between sections.

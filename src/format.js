@@ -86,10 +86,9 @@ export function tradeBlockText(name, entries, players) {
 }
 
 // One item of player news: { name, headline, text }. The first line is what a phone notification shows.
-export function playerUpdateText({ name, headline, text }) {
-  const short = text?.length > 700 ? `${text.slice(0, 700).replace(/\s+\S*$/, '')}…` : text;
-  return `📰 **${md(name)}**: ${md(headline)}${short ? `\n${md(short)}` : ''}`;
-}
+export const playerUpdateText = ({ name, headline, text }) => `📰 **${md(name)}**: ${md(short(headline, 250))}${text ? `\n${md(short(text, 700))}` : ''}`;
+export const headlineText = ({ title, text }) => `📰 **${md(short(title, 250))}**${text ? `\n${md(short(text, 700))}` : ''}`;
+const short = (s, max) => (s.length > max ? `${s.slice(0, max).replace(/\s+\S*$/, '')}…` : s);
 
 // Injury status changes since the last look, as one post: [{ name, from, to }].
 export const injuryText = (changes) => ['🚑 **Injury report**', ...changes.map((c) => `• **${md(c.name)}**: ${c.from ?? 'Healthy'} → ${c.to ?? 'Healthy'}`)].join('\n');
@@ -109,8 +108,7 @@ export const COLORS = { trade: 0xe8c547, waiver: 0x3498db, free_agent: 0x2ecc71,
 export function card(text, { color, thumb, url, link, footer, at, ping = [] } = {}) {
   const [first, ...rest] = text.split('\n');
   const body = rest.join('\n').trim(), who = ping.slice(0, 50);
-  const blocks = body ? pack(body.split('\n\n').flatMap((b) => b.match(/[^]{1,4000}/gu) ?? []), '\n\n', 4000) : [];
-  const embeds = blocks.map((description) => ({ description, color }));
+  const embeds = body ? split(body, 4000).map((description) => ({ description, color })) : url ? [{ color }] : [];
   if (embeds.length) {
     if (url) Object.assign(embeds[0], { title: link, url });
     if (thumb) embeds[0].thumbnail = { url: thumb };
@@ -123,18 +121,20 @@ export function card(text, { color, thumb, url, link, footer, at, ping = [] } = 
 // GroupMe has no markdown and caps posts at 1000 characters; cut by code point so an emoji isn't split in half.
 export const groupmeText = (text) => [...text.replaceAll('**', '')].slice(0, 1000).join('');
 // Joins pieces with `sep` into as few posts as fit under the cap.
-const pack = (pieces, sep, cap = 1000) => pieces.reduce((parts, p) => {
+const pack = (pieces, sep, cap) => pieces.reduce((parts, p) => {
   const joined = `${parts.at(-1)}${sep}${p}`;
   if (parts.length && [...joined].length <= cap) parts[parts.length - 1] = joined;
   else parts.push(p);
   return parts;
 }, []);
-// A text over the cap goes out as several posts, split at blank lines so no block is cut in half. A block that
-// alone is over the cap is split at line breaks, and a line over the cap by code point.
-export function groupmeParts(text) {
-  const fit = (block) => ([...block].length <= 1000 ? [block] : pack(block.split('\n').flatMap((l) => l.match(/[^]{1,1000}/gu) ?? ['']), '\n'));
-  return pack(text.split('\n\n').flatMap(fit), '\n\n').map(groupmeText);
+// Splits a text into parts under the cap, at blank lines so no block is cut in half. A block that alone is over the cap
+// is split at line breaks, and a line over the cap by code point.
+export function split(text, cap) {
+  const line = new RegExp(`[^]{1,${cap}}`, 'gu');
+  const fit = (block) => ([...block].length <= cap ? [block] : pack(block.split('\n').flatMap((l) => l.match(line) ?? ['']), '\n', cap));
+  return pack(text.split('\n\n').flatMap(fit), '\n\n', cap);
 }
+export const groupmeParts = (text) => split(text, 1000).map(groupmeText);
 
 // The Sleeper week to recap: the one before the current fantasy week, during the season. Uses `leg`, the fantasy
 // week, which keeps counting through the NFL postseason; `week` can start over then, which would repeat an old recap.

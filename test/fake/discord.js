@@ -14,25 +14,30 @@ registerHooks({
 const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 const scenario = (await import(pathToFileURL(process.env.SCENARIO).href)).default;
 
+// An existing Manager role that can manage the server, when the scenario asks for one.
+const strong = scenario.strongManager;
+
 // Channels, members and roles, as much of them as the bot touches.
 let nextId = 100;
 const cache = (entries = []) => Object.assign(new Map(entries), { find(fn) { return [...this.values()].find(fn); } });
 const channels = cache(), roles = cache();
+if (strong) roles.set('strong', { id: 'strong', name: 'Manager', permissions: { has: () => true } });
 const channel = ({ name, topic, parent = null }) => {
   const id = String(nextId++);
   const ch = { id, name, topic, parentId: parent,
     setName: async (n) => { ch.name = n; }, setTopic: async (t) => { ch.topic = t; }, setParent: async (p) => { ch.parentId = p; },
     permissionsFor: () => ({ has: () => scenario.embeds !== false }), permissionOverwrites: { edit: async () => {} },
     messages: { delete: async () => {}, fetch: async () => { throw new Error('gone'); } },
-    send: async (m) => { if (scenario.failChannel?.(name)) throw new Error('Discord is down'); out({ to: name, parent: channels.get(ch.parentId)?.name, ...m }); return { id: String(nextId++) }; } };
+    send: async (m) => { if (scenario.failChannel?.(name, m)) throw new Error('Discord is down'); out({ to: name, parent: channels.get(ch.parentId)?.name, ...m }); return { id: String(nextId++) }; } };
   channels.set(id, ch);
   return ch;
 };
 const member = (id) => ({ id, permissions: { has: () => scenario.managers?.includes(id) ?? false }, roles: { cache: cache(), add: async (r) => out({ role: r.map((x) => roles.get(x).name), member: id }) } });
 const guild = {
+  available: scenario.available !== false,
   commands: { set: async (c) => out({ commands: c.map((x) => x.name) }) },
   channels: { cache: channels, create: async (o) => channel(o) },
-  roles: { everyone: {}, cache: roles, create: async (o) => { const r = { id: String(nextId++), name: o.name, permissions: o.permissions }; roles.set(r.id, r); out({ madeRole: o.name, permissions: o.permissions }); return r; } },
+  roles: { everyone: {}, cache: roles, create: async (o) => { const r = { id: String(nextId++), name: o.name, permissions: { has: () => false } }; roles.set(r.id, r); out({ madeRole: o.name, permissions: o.permissions }); return r; } },
   members: { fetchMe: async () => ({ permissions: { has: () => true } }), fetch: async (id) => member(id) },
 };
 export class FakeClient extends EventEmitter {

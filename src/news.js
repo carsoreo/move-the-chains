@@ -13,7 +13,7 @@ const decode = (s) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (all, hex, 
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
 });
 // Feeds escape text once or twice ("&amp;#39;"), and some wrap it in CDATA with HTML inside.
-export const plain = (s) => decode(decode((s ?? '').replace(/<!\[CDATA\[|\]\]>/g, ''))).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+export const plain = (s) => decode(decode((s ?? '').replace(/<!\[CDATA\[|\]\]>/g, ''))).replace(/<\/?[a-z!][^>]*>/gi, '').replace(/\s+/g, ' ').trim();
 
 // [{ id, title, link, text, at }], oldest first, so posts go out in the order things happened.
 export function parseFeed(xml) {

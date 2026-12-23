@@ -30,7 +30,7 @@ const seen = { channels: { teams: {} }, owners: { 1: 'u1', 2: 'u2' }, seenTx: []
 
 async function run({ state, env = {}, ...scenario } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-'));
-  const fetchSrc = Object.entries({ ...base, ...scenario.fetch }).map(([k, v]) => `${JSON.stringify(k)}: ${typeof v === 'function' ? `(${v})` : JSON.stringify(v)}`).join(',');
+  const fetchSrc = Object.entries({ ...base, ...scenario.fetch }).map(([k, v]) => `${JSON.stringify(k)}: ${typeof v === 'function' ? `(${v})` : /^\(\) =>/.test(v) ? `(${v})` : JSON.stringify(v)}`).join(',');
   fs.writeFileSync(path.join(dir, 'scenario.mjs'), `const trade = ${JSON.stringify(trade)};\nexport default { ...${JSON.stringify({ ...scenario, fetch: undefined })}, fetch: {${fetchSrc}}, failChannel: ${scenario.failChannel ?? 'undefined'} };`);
   if (state) { fs.mkdirSync(path.join(dir, 'data')); fs.writeFileSync(path.join(dir, 'data/state.json'), JSON.stringify(state)); }
   const root = path.resolve(import.meta.dirname, '..');
@@ -79,7 +79,7 @@ test('the whole bot', { concurrency: true }, async (t) => {
     const down = await run({ state: seen, env, failChannel: (name) => name === 'weekly-recap' });
     assert.equal(down.posts.filter((p) => p.groupme?.startsWith('🏈')).length, 1);
     assert.equal(down.saved.recap, undefined);
-    assert.deepEqual(down.saved.recapSent, { id: 'sleeper-2026-6', groupme: true });
+    assert.deepEqual(down.saved.recapSent, { id: 'sleeper-2026-6', groupme: 1 });
     const again = await run({ state: down.saved, env });
     assert.equal(again.posts.filter((p) => p.groupme?.startsWith('🏈')).length, 0);
     assert.equal(again.to('weekly-recap').length, 1);
@@ -115,10 +115,68 @@ test('the whole bot', { concurrency: true }, async (t) => {
     assert.match(r.to('trade-block')[0].embeds[0].description, /Bijan Robinson \(RB, ATL\) \(asking: a \\\*\\\*WR/);
   });
 
+  t.test('GroupMe picks up at the part it refused, and an answer that never came is not sent again', async () => {
+    const env = { GROUPME_BOT_ID: 'g' }, quiet = { ...seen, seenTx: ['t1'], alertedTrades: ['t1'] };
+    // Long team names push the recap over one GroupMe post.
+    const users = { '/users': base['/users'].map((u) => ({ ...u, metadata: { team_name: `${u.display_name} ${'long '.repeat(60)}` } })) };
+    const refused = await run({ state: quiet, env, runFor: 2500, fetch: { ...users, 'groupme.com': "() => (globalThis.n = (globalThis.n ?? 0) + 1) === 1 ? new Response('', { status: 202 }) : new Response('', { status: 500 })" } });
+    assert.equal(refused.saved.recapSent.groupme, 1);
+    assert.equal(refused.saved.recap, undefined);
+    const rest = await run({ state: refused.saved, env, runFor: 6000, fetch: users });
+    const all = [...refused.posts, ...rest.posts].filter((p) => p.groupme).map((p) => p.groupme);
+    assert.equal(rest.posts.filter((p) => p.groupme?.startsWith('🏈')).length, 0); // the first part isn't repeated
+    assert.ok(all.length >= 3);
+    assert.equal(rest.saved.recap, 'sleeper-2026-6');
+    const silent = await run({ state: quiet, env, fetch: { 'groupme.com': "() => { throw new DOMException('timed out', 'TimeoutError'); }" } });
+    assert.equal(silent.saved.recap, 'sleeper-2026-6');
+  });
+
+  t.test("one post that fails doesn't take the rest with it, and nothing is posted twice", async () => {
+    const news = `<rss>${item('n1', 'Bijan Robinson: First')}${item('n2', 'Bijan Robinson: Second')}</rss>`;
+    const r = await run({ state: seen, fetch: { rotowire: news }, failChannel: (name, m) => name === 'all-player-news' && m.content.includes('First') });
+    assert.equal(r.to('player-news').filter((p) => p.content.includes('Bijan')).length, 2);
+    assert.equal(r.to('all-player-news').filter((p) => p.content.includes('Second')).length, 1);
+    const next = await run({ state: r.saved, fetch: { rotowire: news } });
+    assert.equal(next.posts.filter((p) => p.to).filter((p) => /Bijan|Trade/.test(p.content)).length, 0);
+  });
+
+  t.test('news is kept for later while the player list is unavailable', async () => {
+    const r = await run({ state: seen, fetch: { '/players/nfl': "() => new Response('', { status: 503 })" } });
+    assert.deepEqual(r.saved.feeds['https://www.rotowire.com/rss/news.php?sport=NFL'], ['old']);
+  });
+
+  t.test('during a Discord outage no channels are created', async () => {
+    const r = await run({ state: seen, available: false });
+    assert.deepEqual(r.saved.channels, { teams: {} });
+    assert.match(r.stderr, /unavailable/);
+  });
+
+  t.test('an accepted Yahoo trade is posted once, and history is not', async () => {
+    const tx = (key, status) => ({ transaction: [{ transaction_key: key, status, timestamp: '5', trader_team_key: 'a', trader_team_name: 'Alpha', tradee_team_key: 'b', tradee_team_name: 'Bravo', picks: [{ pick: { round: '1', original_team_name: 'Alpha', destination_team_key: 'b' } }] }, { players: [] }] });
+    const yahoo = { get_token: { access_token: 'x', expires_in: 3600 }, 'game/nfl': { fantasy_content: { game: [{ game_key: '470' }] } },
+      'transactions;types=trade': { fantasy_content: { league: [{}, { transactions: { 0: tx('old', 'successful'), 1: tx('new', 'successful'), 2: tx('asked', 'proposed'), count: 3 } }] } } };
+    const r = await run({ state: { ...seen, seenTx: ['t1'], seenYahooTrades: ['old'], yahooTradesLeague: '470.l.1' }, env: { YAHOO_LEAGUE_ID: '1', GROUPME_BOT_ID: 'g' }, fetch: yahoo });
+    assert.deepEqual(r.to('transactions').map((p) => p.embeds[0].description), ['**Bravo** gets Rd 1 pick (orig. Alpha)']);
+    assert.deepEqual(r.saved.seenYahooTrades, ['old', 'new']);
+    assert.equal(r.posts.filter((p) => p.groupme).length, 0);
+  });
+
+  t.test("a Manager role with power over the server isn't handed out", async () => {
+    const r = await run({ state: seen, strongManager: true, interactions: [{ user: 'd1', command: 'link', options: { sleeper_username: 'alpha' } }] });
+    assert.deepEqual(r.saved.links, { d1: 1 });
+    assert.equal(r.posts.filter((p) => p.role).length, 0);
+    assert.match(r.stderr, /won't hand it out/);
+  });
+
+  t.test('a team linked before accounts were remembered is protected too', async () => {
+    const r = await run({ state: { ...seen, links: { d1: 1 } }, interactions: [{ user: 'evil', command: 'link', options: { sleeper_username: 'alpha' } }] });
+    assert.match(r.replies[0].reply.content, /already linked/);
+  });
+
   t.test('without the Embed Links permission the text still gets through', async () => {
     const r = await run({ state: seen, embeds: false });
     const [t1] = r.to('transactions');
-    assert.deepEqual(t1.embeds, []);
+    assert.equal(t1.embeds, undefined);
     assert.match(t1.content, /gets Puka Nacua/);
   });
 });

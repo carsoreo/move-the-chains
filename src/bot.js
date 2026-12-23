@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ActivityType, Client, GatewayIntentBits, ChannelType, Events, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { get, getPlayers, writeAtomic } from './sleeper.js';
-import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, sleeperWeek, sleeperRecapWeek, playerUpdateText, injuryText, trendingText, welcomeText, groupmeParts, yahooTradeText, card, md, COLORS } from './format.js';
+import { teamName, playerName, nameKey, describeTransaction, tradeBlockText, sleeperWeek, sleeperRecapWeek, playerUpdateText, headlineText, injuryText, trendingText, welcomeText, groupmeParts, yahooTradeText, card, split, md, COLORS } from './format.js';
 import { getYahooWeek, yraw, yahooLeagueKey, yahooTrades, unseenTrades } from './yahoo.js';
 import { getFeed, unseenItems, rosteredByName, splitTitle, PLAYER_FEED, HEADLINE_FEED } from './news.js';
 import { ALERTS, alertsMenu, alertsButton, pingsFor } from './alerts.js';
@@ -38,33 +38,52 @@ let league = { rosters: [], names: {}, ownerOf: {}, usersById: {} };
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 client.on(Events.Error, (err) => console.error('Discord:', err)); // without a listener, a dropped connection would end the process
 
-// Posts a card() or a plain text. Without the Embed Links permission the embed's text goes in the message itself.
+// Posts a card() or a plain text. Embeds after the first go out as their own messages, since Discord caps a message's
+// embeds at 6000 characters together. Without the Embed Links permission their text goes in plain messages instead.
 async function send(channelId, message) {
   const ch = client.channels.cache.get(channelId);
   if (!ch) return null;
-  const m = typeof message === 'string' ? { content: message, allowedMentions: { parse: [] } } : message;
-  if (m.embeds?.length && !ch.permissionsFor(client.user)?.has(PermissionFlagsBits.EmbedLinks)) {
-    return ch.send({ ...m, embeds: [], content: [m.content, ...m.embeds.map((e) => e.description)].join('\n').slice(0, 2000) });
+  const m = typeof message === 'string' ? { content: message, embeds: [], allowedMentions: { parse: [] } } : message;
+  if (m.embeds.length && !ch.permissionsFor(client.user)?.has(PermissionFlagsBits.EmbedLinks)) {
+    const text = [m.content, ...m.embeds.flatMap((e) => [e.description, e.url && `<${e.url}>`])].filter(Boolean).join('\n');
+    let first;
+    for (const part of split(text, 2000)) { const msg = await ch.send({ content: part, allowedMentions: m.allowedMentions }); first ??= msg; }
+    return first;
   }
-  return ch.send(m);
+  const msg = await ch.send({ ...m, embeds: m.embeds.slice(0, 1) });
+  for (const embed of m.embeds.slice(1)) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } });
+  return msg;
 }
 
-// Posts trade alerts and weekly recaps to GroupMe when GROUPME_BOT_ID is set. Returns how many parts it accepted.
-async function groupme(text) {
-  let posted = 0;
-  for (const [i, part] of groupmeParts(text).entries()) {
-    if (i) await sleep(1500); // GroupMe can show posts sent at once out of order
-    const res = await fetch('https://api.groupme.com/v3/bots/post', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bot_id: GROUPME_BOT_ID, text: part }),
-      signal: AbortSignal.timeout(30_000),
-    }).catch((err) => ({ ok: false, status: err.message }));
-    if (res.ok) posted++;
-    else console.error(`GroupMe post failed: ${res.status}`);
+// For news and moves: one post that fails is logged, and the ones after it still go out.
+const post = (channelId, message) => send(channelId, message).catch((err) => console.error(`Could not post in ${client.channels.cache.get(channelId)?.name}: ${err.message}`));
+
+// Posts to GroupMe when GROUPME_BOT_ID is set, from part `from` on. `onPart` hears how many parts are out after each.
+// It throws only when GroupMe surely didn't take a part. A reply that never came may still have been posted, so that
+// part counts as sent: a missing part is better than the whole group getting it twice.
+async function groupme(text, from = 0, onPart = () => {}) {
+  const parts = groupmeParts(text);
+  for (let i = from; i < parts.length; i++) {
+    if (i > from) await sleep(1500); // GroupMe can show posts sent at once out of order
+    let res;
+    try {
+      res = await fetch('https://api.groupme.com/v3/bots/post', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bot_id: GROUPME_BOT_ID, text: parts[i] }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      if (['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(err.cause?.code)) throw new Error(`GroupMe can't be reached: ${err.cause.code}`);
+      console.error(`GroupMe didn't answer, so part ${i + 1} may be missing: ${err.message}`);
+    }
+    if (res && !res.ok) throw new Error(`GroupMe: HTTP ${res.status}`);
+    onPart(i + 1);
   }
-  return posted;
 }
+
+// While Discord has an outage the server shows up with no channels, and the bot would build them all again.
+const mustBeUp = (guild) => { if (guild.available === false) throw new Error('Discord says the server is unavailable right now'); };
 
 async function ensureChannels(guild) {
   const c = state.channels;
@@ -98,7 +117,9 @@ async function ensureChannels(guild) {
   save();
 }
 
-async function postTradeBlock(rid) {
+let blockQueue = Promise.resolve(); // one at a time, so two quick changes can't leave two messages behind
+const postTradeBlock = (rid) => (blockQueue = blockQueue.catch(() => {}).then(() => writeTradeBlock(rid)));
+async function writeTradeBlock(rid) {
   const ch = client.channels.cache.get(state.channels.tradeBlock);
   const message = card(tradeBlockText(league.names[rid], state.blocks[rid] ?? [], await getPlayers()), { color: COLORS.trade });
   if (state.blockMsgs[rid]) await ch.messages.delete(state.blockMsgs[rid]).catch(() => {});
@@ -107,6 +128,7 @@ async function postTradeBlock(rid) {
   save();
 }
 
+const POWERS = ['Administrator', 'ManageGuild', 'ManageRoles', 'ManageChannels', 'ManageMessages', 'ManageWebhooks', 'ManageThreads', 'ManageNicknames', 'KickMembers', 'BanMembers', 'ModerateMembers', 'MuteMembers', 'MoveMembers', 'ViewAuditLog'];
 let roles = {}; // the server's Commissioner and Manager roles, found by name or made on first run
 
 async function ensureRoles(guild) {
@@ -114,12 +136,18 @@ async function ensureRoles(guild) {
   if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) return console.log('Roles: off until the bot has the Manage Roles permission');
   // #welcome is read-only: members can read and react, only the bot posts.
   const welcome = guild.channels.cache.get(state.channels.welcome);
-  await welcome?.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false, SendMessagesInThreads: false, CreatePublicThreads: false, CreatePrivateThreads: false });
-  await welcome?.permissionOverwrites.edit(me, { SendMessages: true });
+  try {
+    await welcome?.permissionOverwrites.edit(me, { SendMessages: true });
+    await welcome?.permissionOverwrites.edit(guild.roles.everyone, { SendMessages: false, SendMessagesInThreads: false, CreatePublicThreads: false, CreatePrivateThreads: false });
+  } catch (err) { console.error(`#welcome could not be made read-only: ${err.message}`); } // a bot can only set permissions it has itself
   // New roles carry no permissions; what they may do is up to the server's owner.
-  const role = async (name, color) => (guild.roles.cache.find((r) => r.name.toLowerCase() === name.toLowerCase())
-    ?? await guild.roles.create({ name, color, permissions: [], reason: 'Used by /link' })).id;
-  roles = { commissioner: await role('Commissioner', 0xf1c40f), manager: await role('Manager', 0x3498db) };
+  const role = async (name, color) => guild.roles.cache.find((r) => r.name.toLowerCase() === name.toLowerCase())
+    ?? await guild.roles.create({ name, color, permissions: [], reason: 'Used by /link' });
+  const [commissioner, manager] = [await role('Commissioner', 0xf1c40f), await role('Manager', 0x3498db)];
+  // /link takes anyone's word for their Sleeper name, so it must not hand out a role with power over the server.
+  const power = POWERS.filter((p) => manager.permissions.has(PermissionFlagsBits[p]));
+  if (power.length) console.error(`Roles: Manager can ${power.join(', ')}, so /link won't hand it out. Give it by hand, or take those permissions off the role.`);
+  roles = { commissioner: commissioner.id, manager: power.length ? null : manager.id };
   for (const discordId of Object.keys(state.links)) await syncRoles(guild, discordId);
 }
 
@@ -128,7 +156,7 @@ async function ensureRoles(guild) {
 // shortcut: roles are only ever added, so someone who leaves the league keeps theirs until removed by hand.
 async function syncRoles(guild, discordId) {
   const roster = league.rosters.find((r) => r.roster_id === state.links[discordId]);
-  const member = roster && roles.manager && (await guild.members.fetch(discordId).catch(() => null));
+  const member = roster && (roles.manager || roles.commissioner) && (await guild.members.fetch(discordId).catch(() => null));
   if (!member) return;
   const want = [roles.manager];
   if (league.usersById[roster.owner_id]?.is_owner && member.permissions.has(PermissionFlagsBits.ManageGuild)) want.push(roles.commissioner);
@@ -150,6 +178,7 @@ async function postWelcome() {
 }
 
 async function refreshLeague(guild) {
+  mustBeUp(guild);
   const [users, rosters] = await Promise.all([get(`/league/${LEAGUE_ID}/users`), get(`/league/${LEAGUE_ID}/rosters`)]);
   const usersById = Object.fromEntries(users.map((u) => [u.user_id, u]));
   const ownerOf = {};
@@ -160,7 +189,7 @@ async function refreshLeague(guild) {
   for (const r of rosters) {
     const rid = r.roster_id;
     if (rid in state.owners && !state.owners[rid] && r.owner_id) {
-      await send(state.channels.teams[rid].moves, `👋 **${md(usersById[r.owner_id]?.display_name)}** joined the league and claimed this team!`);
+      await post(state.channels.teams[rid].moves, `👋 **${md(usersById[r.owner_id]?.display_name)}** joined the league and claimed this team!`);
     }
     state.owners[rid] = r.owner_id ?? null;
     // Players traded or dropped come off the block automatically.
@@ -189,14 +218,16 @@ async function pollTransactions() {
     // With a Yahoo league set, that is the real league and the Sleeper one is only being set up, so it stays quiet.
     if (tx.type === 'trade' && tx.status !== 'failed' && !state.alertedTrades.includes(tx.transaction_id)) {
       state.alertedTrades.push(tx.transaction_id);
-      if (!firstAlert && GROUPME_BOT_ID && !YAHOO_LEAGUE_ID) await groupme('🚨🚨 A NEW TRADE IS PENDING 🚨🚨');
+      save(); // before posting, here and below: a crash partway must not post anything twice
+      if (!firstAlert && GROUPME_BOT_ID && !YAHOO_LEAGUE_ID) await groupme('🚨🚨 A NEW TRADE IS PENDING 🚨🚨').catch((err) => console.error(`Trade alert: ${err.message}`));
     }
     if (tx.status !== 'complete' || seen.has(tx.transaction_id)) continue;
     state.seenTx.push(tx.transaction_id);
     if (first) continue;
+    save();
     const text = describeTransaction(tx, players, league.names), color = COLORS[tx.type];
-    await send(state.channels.transactions, card(text, { color, at: tx.status_updated, ping: tx.type === 'trade' ? pingsFor(state, 'trades') : [] }));
-    for (const rid of tx.roster_ids) await send(state.channels.teams[rid]?.moves, card(text, { color, at: tx.status_updated }));
+    await post(state.channels.transactions, card(text, { color, at: tx.status_updated, ping: tx.type === 'trade' ? pingsFor(state, 'trades') : [] }));
+    for (const rid of tx.roster_ids) await post(state.channels.teams[rid]?.moves, card(text, { color, at: tx.status_updated }));
   }
   // Only the last two weeks are ever fetched, so older ids can go.
   state.seenTx = state.seenTx.slice(-1000);
@@ -208,11 +239,11 @@ async function pollTransactions() {
 async function pollYahooTrades() {
   const key = await yahooLeagueKey(YAHOO_LEAGUE_ID);
   // A different league starts over, so its history is remembered and not posted.
-  const { post, seen } = unseenTrades(yahooTrades(await yraw(`league/${key}/transactions;types=trade`)), state.yahooTradesLeague === key ? state.seenYahooTrades : undefined);
+  const { post: fresh, seen } = unseenTrades(yahooTrades(await yraw(`league/${key}/transactions;types=trade`)), state.yahooTradesLeague === key ? state.seenYahooTrades : undefined);
   // Remembered before sending, like pollTransactions: a failed send loses that alert and never repeats one.
   Object.assign(state, { seenYahooTrades: seen, yahooTradesLeague: key });
   save();
-  for (const t of post) await send(state.channels.transactions, card(yahooTradeText(t), { color: COLORS.trade, at: t.timestamp * 1000, ping: pingsFor(state, 'trades') }));
+  for (const t of fresh) await post(state.channels.transactions, card(yahooTradeText(t), { color: COLORS.trade, at: t.timestamp * 1000, ping: pingsFor(state, 'trades') }));
 }
 
 // Once a week's games are final, post its recap to GroupMe and #weekly-recap.
@@ -233,15 +264,17 @@ async function postWeeklyRecap() {
   // Each place is ticked off on its own, so if one is down the other still gets the recap, and gets it once.
   const sent = state.recapSent?.id === data.id ? state.recapSent : (state.recapSent = { id: data.id });
   const failed = [];
-  const post = async (place, run) => {
-    if (!text || sent[place]) return;
-    try { await run(); sent[place] = true; save(); } catch (err) { failed.push(`${place}: ${err.message}`); }
-  };
-  await post('discord', () => {
+  if (text && !sent.discord) {
     const [title, ...rest] = text.split('\n');
-    return send(state.channels.recap, card(`${title}\n${md(rest.join('\n'))}`, { color: COLORS.recap, ping: pingsFor(state, 'recap') }));
-  });
-  if (GROUPME_BOT_ID) await post('groupme', async () => { if (!(await groupme(text))) throw new Error('no part was accepted'); });
+    try {
+      await send(state.channels.recap, card(`${title}\n${md(rest.join('\n'))}`, { color: COLORS.recap, ping: pingsFor(state, 'recap') }));
+      sent.discord = true;
+      save();
+    } catch (err) { failed.push(`Discord: ${err.message}`); }
+  }
+  if (text && GROUPME_BOT_ID) {
+    try { await groupme(text, sent.groupme ?? 0, (n) => { sent.groupme = n; save(); }); } catch (err) { failed.push(err.message); }
+  }
   if (failed.length) throw new Error(`Weekly recap not posted everywhere, trying again later (${failed.join('; ')})`);
   state.recap = data.id;
   save();
@@ -252,31 +285,33 @@ const thumb = (pid) => `https://sleepercdn.com/content/nfl/players/thumb/${pid}.
 // News about rostered players: to their team's #player-news and to #all-player-news.
 async function pollPlayerNews() {
   const { items, wait } = await getFeed(PLAYER_FEED);
-  const { post, seen } = unseenItems(items, state.feeds[PLAYER_FEED]);
-  state.feeds[PLAYER_FEED] = seen; // remembered before sending: a failed send loses that item and never repeats one
+  const players = await getPlayers(); // before anything is marked as seen, so news isn't lost while Sleeper is down
+  const { post: fresh, seen } = unseenItems(items, state.feeds[PLAYER_FEED]);
+  state.feeds[PLAYER_FEED] = seen; // remembered before posting: a failed post loses that item and never repeats one
   save();
-  if (!post.length) return wait;
-  const players = await getPlayers(), byName = rosteredByName(Object.keys(league.ownerOf), players);
-  for (const item of post) {
+  const { ownerOf, names } = league; // as it is now: it's replaced every minute, also while this is posting
+  const byName = rosteredByName(Object.keys(ownerOf), players);
+  for (const item of fresh) {
     const parts = splitTitle(item.title), pid = parts && byName.get(nameKey(parts.name));
     if (!pid) continue; // not on a team in this league
-    const rid = league.ownerOf[pid];
+    const rid = ownerOf[pid];
     const text = playerUpdateText({ name: playerName(players, pid), headline: parts.headline, text: item.text });
     const look = { color: COLORS.news, thumb: thumb(pid), url: item.link, link: 'Read on RotoWire', at: item.at };
     const mine = pingsFor(state, 'players', rid);
-    await send(state.channels.teams[rid]?.news, card(text, { ...look, footer: 'RotoWire', ping: mine }));
-    await send(state.channels.news, card(text, { ...look, footer: `${league.names[rid]} · RotoWire`, ping: pingsFor(state, 'news').filter((id) => !mine.includes(id)) }));
+    await post(state.channels.teams[rid]?.news, card(text, { ...look, footer: 'RotoWire', ping: mine }));
+    await post(state.channels.news, card(text, { ...look, footer: `${names[rid]} · RotoWire`, ping: pingsFor(state, 'news').filter((id) => !mine.includes(id)) }));
   }
   return wait;
 }
 
 async function pollHeadlines() {
   const { items, wait } = await getFeed(HEADLINES);
-  const { post, seen } = unseenItems(items, state.feeds[HEADLINES]);
+  const { post: fresh, seen } = unseenItems(items, state.feeds[HEADLINES]);
   state.feeds[HEADLINES] = seen;
   save();
-  for (const item of post) {
-    await send(state.channels.headlines, card(`📰 **${md(item.title)}**\n${md(item.text)}`, { color: COLORS.news, url: item.link, link: 'Read the story', footer: new URL(HEADLINES).host.replace(/^www\./, ''), at: item.at, ping: pingsFor(state, 'headlines') }));
+  const source = new URL(HEADLINES).host.replace(/^www\./, '');
+  for (const item of fresh) {
+    await post(state.channels.headlines, card(headlineText(item), { color: COLORS.news, url: item.link, link: 'Read the story', footer: source, at: item.at, ping: pingsFor(state, 'headlines') }));
   }
   return wait;
 }
@@ -285,18 +320,21 @@ async function pollHeadlines() {
 // shortcut: they only show up when Sleeper's daily player list refreshes; the player news usually has them hours sooner.
 async function pollInjuries() {
   const players = await getPlayers();
-  const changes = [];
-  for (const [pid, rid] of Object.entries(league.ownerOf)) {
+  const changes = [], { ownerOf, names } = league;
+  for (const [pid, rid] of Object.entries(ownerOf)) {
     const to = players[pid]?.injury_status ?? null, from = state.injuries[pid];
     if (pid in state.injuries && from !== to) changes.push({ rid, name: playerName(players, pid), from, to });
     state.injuries[pid] = to;
   }
   save();
   if (!changes.length) return;
+  const pinged = new Set(); // already told in their team's channel
   for (const [rid, own] of Map.groupBy(changes, (c) => c.rid)) {
-    await send(state.channels.teams[rid]?.news, card(injuryText(own), { color: COLORS.injury, ping: pingsFor(state, 'players', rid) }));
+    const mine = pingsFor(state, 'players', rid);
+    mine.forEach((id) => pinged.add(id));
+    await post(state.channels.teams[rid]?.news, card(injuryText(own), { color: COLORS.injury, ping: mine }));
   }
-  await send(state.channels.news, card(injuryText(changes.map((c) => ({ ...c, name: `${c.name} · ${league.names[c.rid]}` }))), { color: COLORS.injury, ping: pingsFor(state, 'news') }));
+  await post(state.channels.news, card(injuryText(changes.map((c) => ({ ...c, name: `${c.name} · ${names[c.rid]}` }))), { color: COLORS.injury, ping: pingsFor(state, 'news').filter((id) => !pinged.has(id)) }));
 }
 
 const commands = [
@@ -429,6 +467,7 @@ client.on(Events.InteractionCreate, async (i) => {
 
 async function start() {
   const guild = await client.guilds.fetch(GUILD_ID);
+  mustBeUp(guild);
   await guild.commands.set(commands.map((c) => c.toJSON()));
   await refreshLeague(guild);
   await ensureRoles(guild);
@@ -453,4 +492,10 @@ client.once(Events.ClientReady, async () => {
   }
 });
 
-client.login(DISCORD_TOKEN);
+for (;;) {
+  try { await client.login(DISCORD_TOKEN); break; } catch (err) {
+    if (err.code === 'TokenInvalid') throw new Error('Discord refused DISCORD_TOKEN. Reset it on the Bot tab and update .env.');
+    console.error(`Can't reach Discord, trying again in 30 seconds: ${err.message}`);
+    await sleep(30_000);
+  }
+}
