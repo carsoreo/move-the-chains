@@ -7,7 +7,7 @@
 - **On Discord:** every team gets its own channels for roster moves and player news, and the league shares channels for transactions and a trade block.
 - **On GroupMe:** the bot posts trade alerts and a weekly recap.
 
-The league's history site lives in its own repo, [gold-jacket](https://github.com/carsoreo/gold-jacket).
+The league's history site lives in its own repo, [gold-jacket](https://github.com/carsoreo/gold-jacket). It can use the same Yahoo keys to refresh itself every week ([how](https://github.com/carsoreo/gold-jacket#weekly-refresh)).
 
 ## Features
 
@@ -40,6 +40,17 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
   - `/tradeblock add|remove|clear` manages a team's block, with player names autocompleted from its roster and an optional asking price.
   - Each team keeps one message in `#trade-block`.
   - Players drop off the block when they're traded or released.
+
+#### Commands
+
+| Command | What it does |
+|---|---|
+| `/help` | What the bot does, and every command |
+| `/link sleeper_username` | Connects you to your Sleeper team |
+| `/unlink` | Undoes it. With Manage Server, `/unlink member` does it for someone else |
+| `/alerts` | Choose what pings you |
+| `/tradeblock add`, `remove`, `clear` | Manage your trade block |
+| `/trending` | The most-added players still free in your league |
 
 ### GroupMe
 
