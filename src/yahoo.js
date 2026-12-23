@@ -14,6 +14,7 @@ async function accessToken() {
     method: 'POST',
     headers: { Authorization: basicAuth(), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: process.env.YAHOO_REFRESH_TOKEN, redirect_uri: REDIRECT_URI }),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`Yahoo token refresh: HTTP ${res.status}`);
   const json = await res.json();
@@ -26,7 +27,9 @@ async function accessToken() {
 export async function yraw(path) {
   const res = await fetch(`https://fantasysports.yahooapis.com/fantasy/v2/${path}?format=json`, {
     headers: { Authorization: `Bearer ${await accessToken()}` },
+    signal: AbortSignal.timeout(30_000),
   });
+  if (res.status === 401) token = undefined; // expired early: the next request signs in again
   if (!res.ok) throw new Error(`Yahoo ${path}: HTTP ${res.status}`);
   return (await res.json()).fantasy_content;
 }
@@ -149,14 +152,20 @@ export function recapWeek(league) {
   return week >= Number(league.start_week) ? week : null;
 }
 
-export const yahooLeagueKey = async (leagueId) => `${(await yget('game/nfl')).game.game_key}.l.${leagueId}`;
+let game; // { at, key }: the season's game key, which only changes once a year
+export async function yahooLeagueKey(leagueId) {
+  if (!game || Date.now() - game.at > 24 * 60 * 60 * 1000) game = { at: Date.now(), key: (await yget('game/nfl')).game.game_key };
+  return `${game.key}.l.${leagueId}`;
+}
 
 // The last finished week of a Yahoo league: every matchup's score, every starter's and bench player's points, and the week's pickups.
-export async function getYahooWeek(leagueId) {
+// `done` is the id of the last recap posted: a week that matches it returns null without reading the rest.
+export async function getYahooWeek(leagueId, done) {
   const key = await yahooLeagueKey(leagueId);
   const { league } = await yget(`league/${key}`);
   const week = recapWeek(league);
-  if (week == null) return null;
+  const id = `yahoo-${league.season}-${week}`;
+  if (week == null || id === done) return null;
   const { scoreboard } = (await yget(`league/${key}/scoreboard;week=${week}`)).league;
   const games = yahooGames(scoreboard);
   const starters = [];
@@ -185,5 +194,5 @@ export async function getYahooWeek(leagueId) {
     rounds.push({ week: w, games: yahooBracket(w === week ? scoreboard : (await yget(`league/${key}/scoreboard;week=${w}`)).league.scoreboard) });
   }
   const playoffs = { teams: Number(settings?.num_playoff_teams) || 0, remaining, start, end, rounds };
-  return { id: `yahoo-${league.season}-${week}`, leagueKey: key, week, games, starters, bench, adds, standings, playoffs };
+  return { id, leagueKey: key, week, games, starters, bench, adds, standings, playoffs };
 }

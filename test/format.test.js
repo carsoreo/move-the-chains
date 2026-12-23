@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText, playoffFinish } from '../src/format.js';
+import { describeTransaction, teamName, playerName, weeklyRecap, sleeperWeek, sleeperRecapWeek, playerUpdateText, nameKey, welcomeText, tradeBlockText, groupmeText, groupmeParts, recapSections, race, fits, yahooTradeText, playoffFinish, injuryText, trendingText, card } from '../src/format.js';
 import { flatten, yahooGames, yahooStarters, yahooBench } from '../src/yahoo.js';
 
 const players = {
@@ -72,20 +72,45 @@ test("Yahoo's nested JSON flattens into games and starters", () => {
   assert.deepEqual(yahooStarters(flatten({ '0': { players: [] } }), 'Empty'), []);
 });
 
-test('player updates show the blurb and trimmed analysis without HTML', () => {
-  const text = playerUpdateText('Jared Goff (QB, DET)', {
-    headline: 'Goff completed 19 of 30 passes for 271 yards.',
-    story: '<p>The Lions&#39; offense &amp; Goff broke out.</p> <p>' + 'More detail. '.repeat(80) + '</p>',
-  });
-  assert.match(text, /^📰 \*\*Jared Goff \(QB, DET\)\*\*\nGoff completed 19 of 30 passes for 271 yards\.\n> The Lions' offense & Goff broke out\. More detail\./);
+test('player updates lead with the headline and trim a long blurb', () => {
+  const text = playerUpdateText({ name: 'Jared Goff (QB, DET)', headline: 'Throws for 271 yards', text: `Goff's day. ${'More detail. '.repeat(80)}` });
+  assert.match(text, /^📰 \*\*Jared Goff \(QB, DET\)\*\*: Throws for 271 yards\nGoff's day\. More detail\./);
   assert.ok(text.endsWith('…') && text.length < 850);
-  assert.equal(playerUpdateText('X', { headline: 'Just a blurb.' }), '📰 **X**\nJust a blurb.');
+  assert.equal(playerUpdateText({ name: 'X', headline: 'Just a blurb', text: '' }), '📰 **X**: Just a blurb');
+});
+
+test('injury changes make one report', () => {
+  assert.equal(injuryText([{ name: 'A', from: null, to: 'Out' }, { name: 'B', from: 'Questionable', to: null }]), '🚑 **Injury report**\n• **A**: Healthy → Out\n• **B**: Questionable → Healthy');
+});
+
+test('trending lists only players who are free in this league', () => {
+  const trending = [{ player_id: '1', count: 1200345 }, { player_id: '2', count: 900 }, { player_id: 'gone', count: 5 }];
+  assert.equal(trendingText(trending, players, { 2: 7 }).split('\n').slice(1).join('\n'), '1. **Bijan Robinson (RB, ATL)**: 1,200,345 adds');
+  assert.match(trendingText(trending, players, { 1: 1, 2: 7 }), /already on a team/);
+});
+
+test("a team name can't add its own formatting or links", () => {
+  assert.equal(describeTransaction({ type: 'free_agent', roster_ids: [1], adds: { 1: 1 } }, players, { 1: '**x** [click](http://bad.test)' }).split('\n')[1],
+    '**\\*\\*x\\*\\* \\[click\\](http://bad.test)** adds Bijan Robinson (RB, ATL)');
+});
+
+test('a card puts the first line in the message, the rest in an embed, and only pings who it is told to', () => {
+  const m = card('First\nSecond\n\nThird @everyone', { color: 5, thumb: 'https://x.test/a.jpg', url: 'https://x.test', link: 'Read', footer: 'Foot', at: 0, ping: ['9'] });
+  assert.equal(m.content, 'First <@9>');
+  assert.deepEqual(m.allowedMentions, { users: ['9'] });
+  assert.deepEqual(m.embeds, [{ description: 'Second\n\nThird @everyone', color: 5, title: 'Read', url: 'https://x.test', thumbnail: { url: 'https://x.test/a.jpg' }, footer: { text: 'Foot' } }]);
+  assert.deepEqual(card('Only a line'), { content: 'Only a line', embeds: [], allowedMentions: { users: [] } });
+  // Discord allows 4096 characters in an embed: a long text is split between blocks and nothing is lost.
+  const long = Array.from({ length: 5 }, (_, i) => String(i).repeat(1500)).join('\n\n'), embeds = card(`T\n${long}`).embeds;
+  assert.ok(embeds.length > 1 && embeds.every((e) => e.description.length <= 4096));
+  assert.equal(embeds.map((e) => e.description).join('\n\n'), long);
 });
 
 test('player names match across Sleeper and ESPN spellings', () => {
   assert.equal(nameKey('Kenneth Walker', 'RB'), nameKey('Kenneth Walker III', 'RB'));
   assert.equal(nameKey('Aaron Jones', 'RB'), nameKey('Aaron Jones Sr.', 'RB'));
   assert.equal(nameKey("Ja'Marr Chase", 'WR'), nameKey('JaMarr Chase', 'WR'));
+  assert.equal(nameKey('José Ramírez'), nameKey('Jose Ramirez'));
   assert.notEqual(nameKey('Josh Allen', 'QB'), nameKey('Josh Allen', 'LB'));
 });
 

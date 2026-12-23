@@ -17,19 +17,25 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
   - `#welcome`: read-only setup steps, kept up to date by the bot.
   - `#transactions` and `#trade-block`.
   - `#all-player-news`: news and injury updates for every rostered player, tagged with their team.
+  - `#nfl-headlines`: league-wide NFL news.
   - `#weekly-recap`: the weekly recap (the same one GroupMe gets, shown below), once a week's games are final.
 
   Each Sleeper team gets its own category, named after the team, with:
   - `#team-moves`: that team's trades, waiver claims and pickups.
   - `#player-news`: news and injury updates for that team's players.
 - **New owners.** Unclaimed teams show as "Open Team N". When someone claims a team on Sleeper, its category is renamed and the bot welcomes them.
-- **Transactions.** Every two minutes the bot checks Sleeper and posts completed moves to `#transactions` and to each team involved:
+- **Alerts you choose.** Nobody is pinged by default. The **Choose my alerts** button in `#welcome`, or `/alerts`, opens a private menu where each member picks what pings them: their own players' news, trades, the weekly recap, NFL headlines or all player news.
+- **Transactions.** Every minute the bot checks Sleeper and posts completed moves to `#transactions` and to each team involved:
   - Trades, including draft picks and FAAB.
   - Waiver claims, with the winning bid.
   - Free-agent pickups and commissioner moves.
   - With a [Yahoo league](#yahoo-leagues) set, its trades too, in `#transactions` only: once when a trade is accepted, or when it is vetoed.
-- **Player news.** Every ten minutes, short fantasy updates from ESPN's free fantasy news feed, plus injury status changes, go to the `#player-news` of the team that rosters the player, and to the league-wide `#all-player-news`.
-- **Linking and roles.** `/link sleeper_username` connects a Discord account to a Sleeper team, mentions the member in their team channel, and gives them the server's **Manager** role. The league's commissioner also gets **Commissioner**.
+- **Player news.** Short updates from [RotoWire's RSS feed](https://www.rotowire.com/rss/) go to the `#player-news` of the team that rosters the player and to `#all-player-news`, with the player's photo and a link. The bot checks again as soon as the feed's cached copy expires, so news arrives within about five minutes of RotoWire publishing it. Injury status changes from Sleeper's daily player list are posted as one report.
+- **NFL headlines.** `#nfl-headlines` follows [Pro Football Rumors](https://www.profootballrumors.com). Set `HEADLINES_FEED` to use another RSS feed, or to `off`.
+- **Linking and roles.** `/link sleeper_username` connects a Discord account to a Sleeper team, mentions the member in their team channel, and gives them the **Manager** role. The bot makes the role if the server doesn't have one, with no special permissions.
+  - A Sleeper account can be linked to one Discord account. `/unlink` undoes it; someone who can manage the server can unlink anyone.
+  - Sleeper has no way to prove who owns a username, so the league commissioner only gets the **Commissioner** role if they can already manage the Discord server.
+- **`/trending`** lists the most-added players on Sleeper who are still free in your league.
 - **Trade block.**
   - `/tradeblock add|remove|clear` manages a team's block, with player names autocompleted from its roster and an optional asking price.
   - Each team keeps one message in `#trade-block`.
@@ -37,7 +43,7 @@ The league's history site lives in its own repo, [gold-jacket](https://github.co
 
 ### GroupMe
 
-- **Trade alert:** "🚨🚨 A NEW TRADE IS PENDING 🚨🚨" when a trade is proposed, with no details.
+- **Trade alert:** "🚨🚨 A NEW TRADE IS PENDING 🚨🚨" when a trade is proposed on Sleeper, with no details. Off while a [Yahoo league](#yahoo-leagues) is set, since that is the league being played.
 - **Weekly recap** once a week's games are final:
 
 ```
@@ -70,14 +76,14 @@ To change the recap, copy `recap.example.js` to `recap.local.js` and edit it: pi
 
 - On first run the bot records existing transactions and news without posting them, so a fresh start doesn't flood the channels.
 - Sleeper caches its API for up to ten minutes, so new moves can take that long to appear.
-- `npm run recap -- [week] [leagueId]` prints a recap without posting it. It defaults to the last finished week.
+- `npm run recap` prints the latest recap without posting it. `npm run recap -- <week> [leagueId]` prints a week of a Sleeper league.
 - A recap longer than GroupMe's 1000 characters goes out as two or more posts, split between sections.
 - `npm run yahoo-to-sleeper` lists what a commissioner has to change in Sleeper (drops, adds, moves, starters) to match the Yahoo league's rosters. It only prints; it changes nothing in either league.
 
 ## Setup
 
 Requirements:
-- [Node.js](https://nodejs.org) 22 or newer.
+- [Node.js](https://nodejs.org) 22.15 or newer.
 - A Discord server you manage.
 - A Sleeper league.
 
@@ -88,11 +94,10 @@ Requirements:
 3. On the **General Information** tab, copy the **Application ID**.
 4. Invite the bot with this link, replacing `APP_ID`:
    ```
-   https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=268504080
+   https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=268520464
    ```
-   This grants View Channels, Send Messages, Read Message History, Manage Channels and Manage Roles.
-5. Create **Manager** and **Commissioner** roles in your server, and move the bot's role above them.
-6. Turn on **User Settings → Advanced → Developer Mode**, then right-click your server and choose **Copy Server ID**.
+   This grants View Channels, Send Messages, Embed Links, Read Message History, Manage Channels and Manage Roles.
+5. Turn on **User Settings → Advanced → Developer Mode**, then right-click your server and choose **Copy Server ID**.
 
 ### 2. Configure and run
 
@@ -106,12 +111,22 @@ cp .env.example .env
 | Setting | Value |
 |---|---|
 | `DISCORD_TOKEN` | The bot token from step 1.2 |
-| `GUILD_ID` | The server ID from step 1.6 |
+| `GUILD_ID` | The server ID from step 1.5 |
 | `LEAGUE_ID` | The number in your Sleeper league's URL (`sleeper.com/leagues/<LEAGUE_ID>`). Each new season has a new ID. |
 | `GROUPME_BOT_ID` | Optional. See step 3. |
+| `HEADLINES_FEED` | Optional. An RSS feed for `#nfl-headlines`, or `off`. |
 | `SITE_URL` | Optional. A league history site to link in `#welcome`. |
 
-Start it with `npm start`.
+Check it, then start it:
+
+```bash
+npm run check   # tests every setting and says how to fix what's wrong; changes nothing
+npm start
+```
+
+The bot builds its channels and roles on the first run. If you already have **Manager** or **Commissioner** roles, it uses them; its own role must sit above them.
+
+Tip: with alerts in place, set **Server Settings → Overview → Default Notification Settings** to **Only @mentions**. Then a phone only buzzes for what its owner picked.
 
 `.env` holds your secrets, and `data/state.json` holds the bot's memory: channels, links, trade blocks and what it has posted. Both are gitignored. Back up `data/state.json`; without it the bot forgets links and trade blocks.
 
@@ -154,6 +169,7 @@ Oracle's **Always Free** tier includes a small server that easily runs the bot, 
    cd move-the-chains && chmod 600 .env
    pm2 start npm --name ff-bot -- start && pm2 save
    pm2 startup   # then run the command it prints
+   pm2 install pm2-logrotate   # keeps the logs from filling the disk
    ```
 
 To deploy an update, run on the server:
@@ -189,17 +205,21 @@ npm install
 npm test
 ```
 
-Tests use Node's built-in runner and never touch the network: Sleeper and ESPN requests are stubbed.
+Tests use Node's built-in runner and never touch the network. `test/bot.test.js` runs the whole bot against a pretend Discord server and pretend APIs.
 
 | Path | What's in it |
 |---|---|
 | `src/bot.js` | The Discord client: channels, slash commands, roles and the polling loops |
 | `src/format.js` | Every message the bot posts, and the recap logic |
-| `src/sleeper.js` | Sleeper's API, its cached player list, and ESPN's player ids and news |
+| `src/news.js` | The RSS feeds, and matching news to rostered players |
+| `src/alerts.js` | Who gets pinged for what, and the alerts menu |
+| `src/loop.js` | The polling loop: repeats a job and backs off while it fails |
+| `src/sleeper.js` | Sleeper's API and its cached player list |
 | `src/yahoo.js` | Yahoo's Fantasy API, for recaps and trade alerts from a Yahoo league |
-| `scripts/` | `npm run recap` and `npm run yahoo-auth` |
+| `scripts/` | `npm run check`, `recap`, `yahoo-auth` and `yahoo-to-sleeper` |
+| `test/fake/` | The pretend Discord server the tests use |
 
-`src/bot.js` connects to Discord when it loads, so it isn't unit tested: logic worth testing lives in the other files. To try a change, run it against a test Discord server with its own `.env`. Never run a second copy against the real server while the production bot is up, or both will post everything.
+To try a change, run it against a test Discord server with its own `.env`. Never run a second copy against the real server while the production bot is up, or both will post everything.
 
 CI runs the tests on Node 22 and 24 for every push.
 

@@ -1,12 +1,15 @@
+// Names come from Sleeper and Yahoo users, so their markdown is escaped before Discord shows them.
+export const md = (s) => String(s ?? '').replace(/[\\*_~`|[\]<>]/g, '\\$&');
+
 export function teamName(roster, usersById) {
   const user = usersById[roster.owner_id];
   if (!user) return `Open Team ${roster.roster_id}`;
   return user.metadata?.team_name || user.display_name;
 }
 
-// Matches players across Sleeper and ESPN, which spell suffixes differently ("Kenneth Walker" vs "Kenneth Walker III").
-export const nameKey = (name, position) =>
-  `${(name ?? '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z]/g, '')}|${position}`;
+// Matches players across sources, which spell suffixes and accents differently ("Kenneth Walker" vs "Kenneth Walker III").
+export const nameKey = (name, position = '') =>
+  `${(name ?? '').normalize('NFD').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z]/g, '')}|${position}`;
 
 export function playerName(players, id) {
   const p = players[id];
@@ -21,7 +24,7 @@ export function describeTransaction(tx, players, names) {
     const forRoster = (map, want) => Object.entries(map ?? {}).filter(([, r]) => r === want).map(([p]) => playerName(players, p));
     const picks = (tx.draft_picks ?? [])
       .filter((d) => d.owner_id === rid)
-      .map((d) => `${d.season} Rd ${d.round} pick${d.roster_id !== rid ? ` (orig. ${names[d.roster_id] ?? `Team ${d.roster_id}`})` : ''}`);
+      .map((d) => `${d.season} Rd ${d.round} pick${d.roster_id !== rid ? ` (orig. ${md(names[d.roster_id] ?? `Team ${d.roster_id}`)})` : ''}`);
     const faab = (tx.waiver_budget ?? []).filter((w) => w.receiver === rid).map((w) => `$${w.amount} FAAB`);
     const gets = [...forRoster(tx.adds, rid), ...picks, ...faab];
     // In a trade one side's drops are the other side's adds, so only list what each team gets.
@@ -29,7 +32,7 @@ export function describeTransaction(tx, players, names) {
     const parts = [];
     if (gets.length) parts.push(`${tx.type === 'trade' ? 'gets' : 'adds'} ${gets.join(', ')}`);
     if (drops.length) parts.push(`drops ${drops.join(', ')}`);
-    return parts.length ? `**${names[rid] ?? `Team ${rid}`}** ${parts.join('; ')}` : null;
+    return parts.length ? `**${md(names[rid] ?? `Team ${rid}`)}** ${parts.join('; ')}` : null;
   }).filter(Boolean);
   const bid = tx.type === 'waiver' && tx.settings?.waiver_bid != null ? ` ($${tx.settings.waiver_bid} bid)` : '';
   return `${LABEL[tx.type] ?? tx.type}${bid}\n${lines.join('\n')}`;
@@ -39,9 +42,9 @@ export function describeTransaction(tx, players, names) {
 export function yahooTradeText(t) {
   const vetoed = t.status === 'vetoed';
   const lines = Object.entries(t.teams).map(([key, name]) => {
-    const picks = t.picks.filter((p) => p.to === key).map((p) => `Rd ${p.round} pick${p.original && p.original !== name ? ` (orig. ${p.original})` : ''}`);
+    const picks = t.picks.filter((p) => p.to === key).map((p) => `Rd ${p.round} pick${p.original && p.original !== name ? ` (orig. ${md(p.original)})` : ''}`);
     const gets = [...t.players.filter((p) => p.to === key).map((p) => p.name), ...picks];
-    return gets.length ? `**${name}** ${vetoed ? 'was to get' : 'gets'} ${gets.join(', ')}` : null;
+    return gets.length ? `**${md(name)}** ${vetoed ? 'was to get' : 'gets'} ${gets.join(', ')}` : null;
   }).filter(Boolean);
   return `${vetoed ? '🚫 **Trade vetoed**' : LABEL.trade}\n${lines.join('\n')}`;
 }
@@ -49,51 +52,80 @@ export function yahooTradeText(t) {
 export function welcomeText(leagueName, channels, siteUrl) {
   const site = siteUrl ? ['', `**League history:** ${siteUrl} has every past champion, the record book, head-to-head records and old drafts.`] : [];
   return [
-    `👋 **Welcome to ${leagueName}!** Here's how to get your team set up with the bot.`,
+    `👋 **Welcome to ${md(leagueName)}!** Here's how to get your team set up with the bot.`,
     '',
     '**1. Join the league on Sleeper**',
     'Ask the commissioner for the Sleeper invite link, then claim an open team. Your team gets its own category here, renamed to your team name automatically.',
     '',
     '**2. Link your Discord account**',
-    "Type `/link` with your Sleeper username. The bot tags you in your team's channel so you can find it and gives you the **Manager** role, and you need it for the trade block. You only need to do this once.",
+    'Type `/link` with your Sleeper username. You get the **Manager** role, and the bot tags you in your team\'s channel so you can find it. You only need to do this once.',
     '',
-    '**3. Use the trade block**',
-    '`/tradeblock add`: put a player on your block. Names autocomplete from your roster, and you can say what you want back.',
-    '`/tradeblock remove`: take a player off.',
-    '`/tradeblock clear`: empty your block.',
+    '**3. Choose your alerts**',
+    'Press the button below, or type `/alerts`, to pick what pings you: news about your players, trades, the weekly recap or NFL headlines. Nothing pings you until you choose it.',
+    '',
+    '**4. Use the trade block**',
+    '`/tradeblock add` puts a player on your block, with what you want back if you like. `/tradeblock remove` and `/tradeblock clear` take players off.',
     `Your block shows in <#${channels.tradeBlock}>, and players come off automatically when they're traded or dropped.`,
     '',
     '**Where things get posted**',
     `• <#${channels.transactions}>: every trade, waiver claim and pickup in the league`,
     ...(channels.news ? [`• <#${channels.news}>: news and injury updates for every rostered player`] : []),
-    "• **#team-moves** in your team's category: your team's moves",
-    "• **#player-news** in your team's category: news and injury updates for your players",
+    ...(channels.headlines ? [`• <#${channels.headlines}>: NFL headlines`] : []),
+    ...(channels.recap ? [`• <#${channels.recap}>: the weekly recap`] : []),
+    "• **#team-moves** and **#player-news** in your team's category: your team's moves and your players' news",
+    '',
+    '`/help` lists every command.',
     ...site,
   ].join('\n');
 }
 
 export function tradeBlockText(name, entries, players) {
-  if (!entries.length) return `🏷️ **${name}** has nothing on the trade block.`;
-  const lines = entries.map((e) => `• ${playerName(players, e.id)}${e.asking ? ` (asking: ${e.asking})` : ''}`);
-  return `🏷️ **${name}** trade block:\n${lines.join('\n')}`;
+  if (!entries.length) return `🏷️ **${md(name)}** has nothing on the trade block.`;
+  const lines = entries.map((e) => `• ${playerName(players, e.id)}${e.asking ? ` (asking: ${md(e.asking)})` : ''}`);
+  return `🏷️ **${md(name)}** trade block:\n${lines.join('\n')}`;
 }
 
-const plain = (html) => (html ?? '')
-  .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
-  .replace(/&#0?39;|&rsquo;|&lsquo;/g, "'").replace(/\s+/g, ' ').trim();
+// One item of player news: { name, headline, text }. The first line is what a phone notification shows.
+export function playerUpdateText({ name, headline, text }) {
+  const short = text?.length > 700 ? `${text.slice(0, 700).replace(/\s+\S*$/, '')}…` : text;
+  return `📰 **${md(name)}**: ${md(headline)}${short ? `\n${md(short)}` : ''}`;
+}
 
-export function playerUpdateText(name, item) {
-  const analysis = plain(item.story);
-  const short = analysis.length > 700 ? `${analysis.slice(0, 700).replace(/\s+\S*$/, '')}…` : analysis;
-  return `📰 **${name}**\n${plain(item.headline)}${short ? `\n> ${short}` : ''}`;
+// Injury status changes since the last look, as one post: [{ name, from, to }].
+export const injuryText = (changes) => ['🚑 **Injury report**', ...changes.map((c) => `• **${md(c.name)}**: ${c.from ?? 'Healthy'} → ${c.to ?? 'Healthy'}`)].join('\n');
+
+// The most-added players on Sleeper who are still free in this league. `trending` is [{ player_id, count }].
+export function trendingText(trending, players, ownerOf, top = 10) {
+  const free = trending.filter((t) => players[t.player_id] && !(t.player_id in ownerOf)).slice(0, top);
+  if (!free.length) return 'Every trending player is already on a team in this league.';
+  return ['📈 **Most added on Sleeper in the last 24 hours, still free in this league**',
+    ...free.map((t, i) => `${i + 1}. **${md(playerName(players, t.player_id))}**: ${t.count.toLocaleString('en-US')} adds`)].join('\n');
+}
+
+export const COLORS = { trade: 0xe8c547, waiver: 0x3498db, free_agent: 0x2ecc71, commissioner: 0x95a5a6, news: 0x5865f2, injury: 0xe74c3c, recap: 0xe8c547 };
+
+// A Discord message from one of these texts: the first line as the message (what a notification shows), the rest in an
+// embed below it. `ping` is a list of member ids; nobody else can be mentioned, whatever the text says.
+export function card(text, { color, thumb, url, link, footer, at, ping = [] } = {}) {
+  const [first, ...rest] = text.split('\n');
+  const body = rest.join('\n').trim(), who = ping.slice(0, 50);
+  const blocks = body ? pack(body.split('\n\n').flatMap((b) => b.match(/[^]{1,4000}/gu) ?? []), '\n\n', 4000) : [];
+  const embeds = blocks.map((description) => ({ description, color }));
+  if (embeds.length) {
+    if (url) Object.assign(embeds[0], { title: link, url });
+    if (thumb) embeds[0].thumbnail = { url: thumb };
+    if (footer) embeds.at(-1).footer = { text: footer };
+    if (at) embeds.at(-1).timestamp = new Date(at).toISOString();
+  }
+  return { content: [first, ...who.map((id) => `<@${id}>`)].join(' '), embeds, allowedMentions: { users: who } };
 }
 
 // GroupMe has no markdown and caps posts at 1000 characters; cut by code point so an emoji isn't split in half.
 export const groupmeText = (text) => [...text.replaceAll('**', '')].slice(0, 1000).join('');
 // Joins pieces with `sep` into as few posts as fit under the cap.
-const pack = (pieces, sep) => pieces.reduce((parts, p) => {
+const pack = (pieces, sep, cap = 1000) => pieces.reduce((parts, p) => {
   const joined = `${parts.at(-1)}${sep}${p}`;
-  if (parts.length && [...joined].length <= 1000) parts[parts.length - 1] = joined;
+  if (parts.length && [...joined].length <= cap) parts[parts.length - 1] = joined;
   else parts.push(p);
   return parts;
 }, []);

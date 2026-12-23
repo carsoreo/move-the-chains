@@ -2,6 +2,21 @@
 
 Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+- **Player news works again, and faster.** It now comes from RotoWire's RSS feed: one request covers every player, checked again as soon as the feed's cached copy expires. ESPN's news service, which it replaces, refuses requests from some hosting providers.
+- **Alerts you choose.** A button in `#welcome` and `/alerts` open a private menu to pick what pings you: your players, trades, the weekly recap, NFL headlines or all player news. Nobody is pinged by default.
+- New `#nfl-headlines` channel, from Pro Football Rumors or any RSS feed (`HEADLINES_FEED`).
+- New commands: `/trending` (most-added players still free in your league), `/unlink` and `/help`.
+- Posts in Discord are cards with colors, player photos, links and times. The bot's invite now includes Embed Links; without it, posts fall back to plain text.
+- `npm run check` tests a setup and says how to fix what's wrong. The bot makes its own Manager and Commissioner roles.
+- **Security:** `/link` can no longer take over a team someone else has linked, and only gives Commissioner to people who can already manage the server. Team names can't add formatting or links to the bot's posts. Dependencies updated.
+- If GroupMe or Discord is down when a recap is due, the other one still gets it, once, and the one that was down gets it later. Before, a Discord outage reposted the recap to GroupMe every hour.
+- One service being down no longer holds up the others. Failing jobs wait longer between tries and log each error once. Requests time out, and the bot waits for Sleeper at startup instead of crashing.
+- The bot's memory file can't be left half-written by a crash.
+- With a Yahoo league set, trades in the Sleeper league no longer alert GroupMe.
+- Injury changes are one report per channel instead of a post per player. Channel topics are kept up to date.
+
 ## 2.4.0 (2026-12-22)
 
 - New `playoffFinish` in src/format.js: how far each playoff team got, from the winners' bracket games played so far. Each round's losers drop out together; placement and consolation games don't count. A league's recap.local.js can use it for next year's draft order.

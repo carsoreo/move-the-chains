@@ -1,10 +1,17 @@
-// Prints a week's recap (top 3 scorers, biggest blowout) from a Sleeper league without posting it anywhere.
-// Usage: npm run recap -- [week] [leagueId]   (defaults: last finished week, LEAGUE_ID from .env)
+// Prints a recap without posting it anywhere.
+// Usage: npm run recap                      the next one the bot would post: from Yahoo when YAHOO_LEAGUE_ID is set
+//        npm run recap -- <week> [leagueId]  a week of a Sleeper league (default LEAGUE_ID)
 import { get, getPlayers } from '../src/sleeper.js';
 import { teamName, sleeperWeek } from '../src/format.js';
 import { recap } from '../src/recap.js';
+import { getYahooWeek } from '../src/yahoo.js';
 
 const [weekArg, leagueArg] = process.argv.slice(2);
+if (!weekArg && process.env.YAHOO_LEAGUE_ID) {
+  const data = await getYahooWeek(process.env.YAHOO_LEAGUE_ID);
+  console.log((data && await recap(data)) ?? 'No finished week yet.');
+  process.exit();
+}
 const leagueId = leagueArg ?? process.env.LEAGUE_ID;
 const week = Number(weekArg ?? (await get('/state/nfl')).week - 1);
 if (!leagueId || !(week >= 1)) throw new Error('Usage: npm run recap -- [week] [leagueId]');
