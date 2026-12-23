@@ -79,7 +79,7 @@ test('the whole bot', { concurrency: true }, async (t) => {
     const down = await run({ state: seen, env, failChannel: (name) => name === 'weekly-recap' });
     assert.equal(down.posts.filter((p) => p.groupme?.startsWith('🏈')).length, 1);
     assert.equal(down.saved.recap, undefined);
-    assert.deepEqual(down.saved.recapSent, { id: 'sleeper-2026-6', groupme: 1 });
+    assert.equal(down.saved.recapSent.groupme, 1);
     const again = await run({ state: down.saved, env });
     assert.equal(again.posts.filter((p) => p.groupme?.startsWith('🏈')).length, 0);
     assert.equal(again.to('weekly-recap').length, 1);
@@ -129,6 +129,8 @@ test('the whole bot', { concurrency: true }, async (t) => {
     assert.equal(rest.saved.recap, 'sleeper-2026-6');
     const silent = await run({ state: quiet, env, fetch: { 'groupme.com': "() => { throw new DOMException('timed out', 'TimeoutError'); }" } });
     assert.equal(silent.saved.recap, 'sleeper-2026-6');
+    const offline = await run({ state: quiet, env, fetch: { 'groupme.com': "() => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }); }" } });
+    assert.equal(offline.saved.recap, undefined); // never reached GroupMe: try again later
   });
 
   t.test("one post that fails doesn't take the rest with it, and nothing is posted twice", async () => {

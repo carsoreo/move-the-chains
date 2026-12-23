@@ -61,6 +61,7 @@ const post = (channelId, message) => send(channelId, message).catch((err) => con
 // Posts to GroupMe when GROUPME_BOT_ID is set, from part `from` on. `onPart` hears how many parts are out after each.
 // It throws only when GroupMe surely didn't take a part. A reply that never came may still have been posted, so that
 // part counts as sent: a missing part is better than the whole group getting it twice.
+const NEVER_SENT = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']; // no connection was made
 async function groupme(text, from = 0, onPart = () => {}) {
   const parts = groupmeParts(text);
   for (let i = from; i < parts.length; i++) {
@@ -74,7 +75,7 @@ async function groupme(text, from = 0, onPart = () => {}) {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
-      if (['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(err.cause?.code)) throw new Error(`GroupMe can't be reached: ${err.cause.code}`);
+      if (NEVER_SENT.includes(err.cause?.code)) throw new Error(`GroupMe can't be reached: ${err.cause.code}`);
       console.error(`GroupMe didn't answer, so part ${i + 1} may be missing: ${err.message}`);
     }
     if (res && !res.ok) throw new Error(`GroupMe: HTTP ${res.status}`);
@@ -83,7 +84,7 @@ async function groupme(text, from = 0, onPart = () => {}) {
 }
 
 // While Discord has an outage the server shows up with no channels, and the bot would build them all again.
-const mustBeUp = (guild) => { if (guild.available === false) throw new Error('Discord says the server is unavailable right now'); };
+const mustBeUp = (guild) => { if (!guild.available && !guild.channels.cache.size) throw new Error('Discord says the server is unavailable right now'); };
 
 async function ensureChannels(guild) {
   const c = state.channels;
@@ -260,9 +261,9 @@ async function postWeeklyRecap() {
     data = { id, ...sleeperWeek(week, matchups, league.names, await getPlayers(), league.rosters, roster_positions, txs) };
   }
   if (!data) return;
-  const text = await recap(data);
   // Each place is ticked off on its own, so if one is down the other still gets the recap, and gets it once.
-  const sent = state.recapSent?.id === data.id ? state.recapSent : (state.recapSent = { id: data.id });
+  const sent = state.recapSent?.id === data.id ? state.recapSent : (state.recapSent = { id: data.id, text: await recap(data) });
+  const { text } = sent; // kept, so a later try sends the same parts
   const failed = [];
   if (text && !sent.discord) {
     const [title, ...rest] = text.split('\n');
@@ -277,6 +278,7 @@ async function postWeeklyRecap() {
   }
   if (failed.length) throw new Error(`Weekly recap not posted everywhere, trying again later (${failed.join('; ')})`);
   state.recap = data.id;
+  delete state.recapSent;
   save();
 }
 
