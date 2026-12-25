@@ -234,6 +234,12 @@ To try a change, run it against a test Discord server with its own `.env`. Never
 
 CI runs the tests on Node 22 and 24 for every push.
 
+## Support
+
+If this saved you some time, you can buy me a coffee. It stays free either way.
+
+[![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-187542?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/carsore)
+
 ## License
 
 [MIT](LICENSE)
